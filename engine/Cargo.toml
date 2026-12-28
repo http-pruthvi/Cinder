@@ -11,8 +11,11 @@ egui-winit = "0.38"
 glam = { version = "0.34.4", features = ["bytemuck", "serde"] }
 hecs = "0.11.4"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+kira = "0.12.6"
 log = "0.4.35"
+mlua = { version = "0.12.3", features = ["lua54", "vendored"] }
 pollster = "1.0.3"
+rapier2d = "0.36.1"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 wgpu = "30"

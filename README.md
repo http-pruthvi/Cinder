@@ -1,6 +1,6 @@
 # Cinder
 
-A small game engine in Rust, built step by step. Current state: Phase 3 (editor with hierarchy, inspector, gizmos, asset browser and Play/Stop).
+A small game engine in Rust, built step by step. Current state: Phase 4 (physics, Lua scripting, audio and a coin-collect demo).
 
 ## Requirements
 - Rust (latest stable), installed with rustup
@@ -19,3 +19,10 @@ The first build downloads the libraries, so it takes a few minutes. Space adds a
     cargo run -p editor --release
 
 Click to select, drag to move, use the handles to move on one axis (red, green), rotate (blue) or resize (yellow), right-drag to pan, scroll to zoom. Play runs the scene, Stop restores it.
+
+While playing: tick "Physics body" for gravity and collisions, and "Lua script" to run `editor/assets/player.lua` (arrows move, Space jumps).
+
+## Demo game
+    cargo run -p editor --release -- editor/demo.json
+
+Press Play, then use the arrow keys and Space to collect the four coins. On Linux, building needs `libasound2-dev`, `libdbus-1-dev` and `pkg-config`.

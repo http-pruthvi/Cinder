@@ -5,7 +5,7 @@ mod gizmo;
 use std::path::Path;
 
 use cinder::{
-    egui, vec2, Assets, Camera2d, Game, Input, Name, Scene, Sprite, SpriteBatch, SpriteRender,
+    egui, vec2, Assets, Audio, BodyKind, RigidBody, Runtime, Script, Camera2d, Game, Input, Name, Scene, Sprite, SpriteBatch, SpriteRender,
     TextureId, Transform, Vec2, Velocity,
 };
 use gizmo::Handle;
@@ -21,6 +21,9 @@ struct Editor {
     selected: Option<cinder::hecs::Entity>,
     /// The scene as it was when Play was pressed; `Some` while playing.
     snapshot: Option<String>,
+    runtime: Option<Runtime>,
+    audio: Audio,
+    viewport_width: f32,
     /// Offset from the pointer to the centre of the entity being dragged.
     drag: Option<Vec2>,
     /// The gizmo handle in use, with the transform and pointer at the start.
@@ -45,13 +48,19 @@ impl Editor {
 
     fn play(&mut self) {
         match self.scene.to_json() {
-            Ok(json) => self.snapshot = Some(json),
+            Ok(json) => {
+                self.snapshot = Some(json);
+                let mut errors = Vec::new();
+                self.runtime = Some(Runtime::new(&self.scene, Path::new(ASSET_DIR), &mut errors));
+                self.status = errors.join("; ");
+            }
             Err(error) => self.status = format!("Cannot play: {error}"),
         }
     }
 
     fn stop(&mut self) {
         let Some(json) = self.snapshot.take() else { return };
+        self.runtime = None;
         match Scene::from_json(&json) {
             Ok(scene) => self.replace_scene(scene),
             Err(error) => self.status = format!("Cannot restore: {error}"),
@@ -129,6 +138,16 @@ impl Editor {
                     }
                 }
             }
+            let coins = self
+                .scene
+                .world
+                .query_mut::<&Name>()
+                .into_iter()
+                .filter(|name| name.0.starts_with("Coin"))
+                .count();
+            if self.snapshot.as_ref().is_some_and(|start| start.contains("\"Coin")) {
+                ui.label(if coins == 0 { "All coins collected!".to_owned() } else { format!("Coins left: {coins}") });
+            }
             ui.label(&self.status);
         });
     }
@@ -201,6 +220,37 @@ impl Editor {
         if let Ok(mut velocity) = world.get::<&mut Velocity>(entity) {
             row(ui, "Speed X", &mut velocity.0.x, 1.0);
             row(ui, "Speed Y", &mut velocity.0.y, 1.0);
+        }
+
+        ui.separator();
+        let mut solid = world.get::<&RigidBody>(entity).is_ok();
+        if ui.checkbox(&mut solid, "Physics body").changed() {
+            if solid {
+                let body = RigidBody { kind: BodyKind::Dynamic, restitution: 0.3 };
+                let _ = world.insert_one(entity, body);
+            } else {
+                let _ = world.remove_one::<RigidBody>(entity);
+            }
+        }
+        if let Ok(mut body) = world.get::<&mut RigidBody>(entity) {
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut body.kind, BodyKind::Dynamic, "Dynamic");
+                ui.radio_value(&mut body.kind, BodyKind::Fixed, "Fixed");
+            });
+            ui.add(egui::Slider::new(&mut body.restitution, 0.0..=1.0).text("Bounce"));
+        }
+
+        ui.separator();
+        let mut scripted = world.get::<&Script>(entity).is_ok();
+        if ui.checkbox(&mut scripted, "Lua script").changed() {
+            if scripted {
+                let _ = world.insert_one(entity, Script("player.lua".into()));
+            } else {
+                let _ = world.remove_one::<Script>(entity);
+            }
+        }
+        if let Ok(mut script) = world.get::<&mut Script>(entity) {
+            ui.text_edit_singleline(&mut script.0);
         }
     }
 
@@ -277,11 +327,30 @@ impl Game for Editor {
                 t.position = vec2((i as f32 - 1.0) * 120.0, 0.0);
             }
         }
+        self.audio = Audio::new();
+        if let Some(path) = std::env::args().nth(1) {
+            match Scene::load(&path) {
+                Ok(scene) => self.replace_scene(scene),
+                Err(error) => self.status = format!("Cannot open {path}: {error}"),
+            }
+        }
     }
 
-    fn update(&mut self, dt: f32, _input: &Input) {
-        if self.snapshot.is_some() {
+    fn update(&mut self, dt: f32, input: &Input) {
+        if let Some(runtime) = &mut self.runtime {
             self.scene.move_bodies(dt, BOUNDS);
+            let mut errors = Vec::new();
+            runtime.update(&mut self.scene, dt, input, &mut errors);
+            for sound in runtime.take_sounds() {
+                let half = (self.viewport_width / 2.0).max(1.0);
+                let pan = (sound.x - self.camera.position.x) * self.camera.zoom / half;
+                if let Err(error) = self.audio.play(&Path::new(ASSET_DIR).join(&sound.file), pan) {
+                    errors.push(error);
+                }
+            }
+            if !errors.is_empty() {
+                self.status = errors.join("; ");
+            }
         }
     }
 
@@ -311,6 +380,7 @@ impl Game for Editor {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, viewport: Vec2) {
+        self.viewport_width = viewport.x;
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::left("hierarchy").default_size(180.0).show(ui, |ui| self.hierarchy(ui));
         egui::Panel::right("inspector").default_size(220.0).show(ui, |ui| self.inspector(ui));

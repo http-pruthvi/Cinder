@@ -1,0 +1,203 @@
+[
+  {
+    "name": "Floor",
+    "transform": {
+      "position": [
+        0,
+        -220
+      ],
+      "size": [
+        760,
+        40
+      ],
+      "rotation": 0.0
+    },
+    "sprite": {
+      "texture": "crate.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "body": {
+      "kind": "Fixed",
+      "restitution": 0.0
+    }
+  },
+  {
+    "name": "Step",
+    "transform": {
+      "position": [
+        -60,
+        -120
+      ],
+      "size": [
+        180,
+        30
+      ],
+      "rotation": 0.0
+    },
+    "sprite": {
+      "texture": "crate.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "body": {
+      "kind": "Fixed",
+      "restitution": 0.0
+    }
+  },
+  {
+    "name": "Ledge",
+    "transform": {
+      "position": [
+        180,
+        -20
+      ],
+      "size": [
+        180,
+        30
+      ],
+      "rotation": 0.0
+    },
+    "sprite": {
+      "texture": "crate.png",
+      "color": [
+        1,
+        1,
+        1,
+        1
+      ]
+    },
+    "body": {
+      "kind": "Fixed",
+      "restitution": 0.0
+    }
+  },
+  {
+    "name": "Player",
+    "transform": {
+      "position": [
+        -300,
+        -170
+      ],
+      "size": [
+        40,
+        40
+      ],
+      "rotation": 0.0
+    },
+    "sprite": {
+      "texture": "ball.png",
+      "color": [
+        1.0,
+        0.2,
+        0.05,
+        1.0
+      ]
+    },
+    "body": {
+      "kind": "Dynamic",
+      "restitution": 0.0
+    },
+    "script": "player.lua"
+  },
+  {
+    "name": "Coin 1",
+    "transform": {
+      "position": [
+        -190,
+        -180
+      ],
+      "size": [
+        24,
+        24
+      ],
+      "rotation": 0.0
+    },
+    "sprite": {
+      "texture": "ball.png",
+      "color": [
+        1.0,
+        0.75,
+        0.05,
+        1.0
+      ]
+    }
+  },
+  {
+    "name": "Coin 2",
+    "transform": {
+      "position": [
+        -60,
+        -80
+      ],
+      "size": [
+        24,
+        24
+      ],
+      "rotation": 0.0
+    },
+    "sprite": {
+      "texture": "ball.png",
+      "color": [
+        1.0,
+        0.75,
+        0.05,
+        1.0
+      ]
+    }
+  },
+  {
+    "name": "Coin 3",
+    "transform": {
+      "position": [
+        180,
+        20
+      ],
+      "size": [
+        24,
+        24
+      ],
+      "rotation": 0.0
+    },
+    "sprite": {
+      "texture": "ball.png",
+      "color": [
+        1.0,
+        0.75,
+        0.05,
+        1.0
+      ]
+    }
+  },
+  {
+    "name": "Coin 4",
+    "transform": {
+      "position": [
+        320,
+        -180
+      ],
+      "size": [
+        24,
+        24
+      ],
+      "rotation": 0.0
+    },
+    "sprite": {
+      "texture": "ball.png",
+      "color": [
+        1.0,
+        0.75,
+        0.05,
+        1.0
+      ]
+    }
+  }
+]

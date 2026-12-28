@@ -27,6 +27,24 @@ pub struct SpriteRender {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Velocity(pub Vec2);
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum BodyKind {
+    Dynamic,
+    Fixed,
+}
+
+/// A box-shaped physics body, the same size as the transform.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RigidBody {
+    pub kind: BodyKind,
+    /// Bounciness from 0 to 1.
+    pub restitution: f32,
+}
+
+/// Path of a Lua file, relative to the asset folder.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Script(pub String);
+
 /// One entity as written in a scene file.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 struct EntityData {
@@ -38,6 +56,10 @@ struct EntityData {
     sprite: Option<SpriteRender>,
     #[serde(skip_serializing_if = "Option::is_none")]
     velocity: Option<Velocity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<RigidBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script: Option<Script>,
 }
 
 #[derive(Default)]
@@ -124,6 +146,8 @@ impl Scene {
                 transform: e.get::<&Transform>().map(|c| *c),
                 sprite: e.get::<&SpriteRender>().map(|c| (*c).clone()),
                 velocity: e.get::<&Velocity>().map(|c| *c),
+                body: e.get::<&RigidBody>().map(|c| *c),
+                script: e.get::<&Script>().map(|c| (*c).clone()),
             })
             .collect();
         serde_json::to_string_pretty(&entities)
@@ -143,6 +167,12 @@ impl Scene {
                 builder.add(c);
             }
             if let Some(c) = data.velocity {
+                builder.add(c);
+            }
+            if let Some(c) = data.body {
+                builder.add(c);
+            }
+            if let Some(c) = data.script {
                 builder.add(c);
             }
             scene.spawn(builder.build());
@@ -172,6 +202,8 @@ mod tests {
             Transform { position: vec2(1.5, -2.0), size: vec2(32.0, 32.0), rotation: 0.3 },
             SpriteRender { texture: "ball.png".into(), color: [1.0, 0.1, 0.2, 1.0] },
             Velocity(vec2(10.0, 0.0)),
+            RigidBody { kind: BodyKind::Dynamic, restitution: 0.5 },
+            Script("player.lua".into()),
         ));
         scene.spawn((Name("marker".into()),));
 
