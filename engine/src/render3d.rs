@@ -1,0 +1,252 @@
+//! Draws lit 3D meshes with a depth buffer. One draw call per object.
+
+use bytemuck::{Pod, Zeroable};
+use glam::{
+    camera::rh::{proj::directx::perspective, view::look_at_mat4},
+    Mat4, Vec3,
+};
+use wgpu::util::DeviceExt;
+
+use crate::MeshData;
+
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MeshId(usize);
+
+/// A camera that orbits a target point.
+#[derive(Clone, Copy, Debug)]
+pub struct Camera3d {
+    pub target: Vec3,
+    pub distance: f32,
+    /// Radians around the vertical axis.
+    pub yaw: f32,
+    /// Radians above the horizon.
+    pub pitch: f32,
+}
+
+impl Default for Camera3d {
+    fn default() -> Self {
+        Self { target: Vec3::ZERO, distance: 8.0, yaw: 0.6, pitch: 0.5 }
+    }
+}
+
+impl Camera3d {
+    pub fn eye(&self) -> Vec3 {
+        // Stop short of straight up, where "up" is undefined.
+        let pitch = self.pitch.clamp(-1.5, 1.5);
+        let direction = Vec3::new(self.yaw.sin() * pitch.cos(), pitch.sin(), self.yaw.cos() * pitch.cos());
+        self.target + direction * self.distance
+    }
+
+    pub fn view_projection(&self, aspect: f32) -> Mat4 {
+        perspective(60f32.to_radians(), aspect, 0.1, 500.0) * look_at_mat4(self.eye(), self.target, Vec3::Y)
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Instance {
+    model: [f32; 16],
+    color: [f32; 4],
+}
+
+/// Collects one frame's 3D objects.
+#[derive(Default)]
+pub struct Scene3d {
+    pub camera: Camera3d,
+    objects: Vec<(MeshId, Instance)>,
+}
+
+impl Scene3d {
+    pub fn draw(&mut self, mesh: MeshId, model: Mat4, color: [f32; 4]) {
+        self.objects.push((mesh, Instance { model: model.to_cols_array(), color }));
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.objects.is_empty()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.objects.clear();
+    }
+}
+
+struct GpuMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    count: u32,
+}
+
+/// Meshes on the GPU.
+pub struct Meshes {
+    device: wgpu::Device,
+    meshes: Vec<GpuMesh>,
+}
+
+impl Meshes {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        Self { device: device.clone(), meshes: Vec::new() }
+    }
+
+    pub fn add(&mut self, data: &MeshData) -> MeshId {
+        let buffer = |contents: &[u8], usage| {
+            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("mesh"), contents, usage })
+        };
+        self.meshes.push(GpuMesh {
+            vertices: buffer(bytemuck::cast_slice(&data.vertices), wgpu::BufferUsages::VERTEX),
+            indices: buffer(bytemuck::cast_slice(&data.indices), wgpu::BufferUsages::INDEX),
+            count: data.indices.len() as u32,
+        });
+        MeshId(self.meshes.len() - 1)
+    }
+}
+
+pub(crate) struct Renderer3d {
+    pipeline: wgpu::RenderPipeline,
+    camera_buffer: wgpu::Buffer,
+    camera_group: wgpu::BindGroup,
+    instances: Option<wgpu::Buffer>,
+    depth: Option<(wgpu::TextureView, [u32; 2])>,
+}
+
+impl Renderer3d {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let shader = device.create_shader_module(wgpu::include_wgsl!("mesh.wgsl"));
+        let camera_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("camera 3d"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("camera 3d"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let camera_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("camera 3d"),
+            layout: &camera_layout,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: camera_buffer.as_entire_binding() }],
+        });
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("mesh"),
+            bind_group_layouts: &[Some(&camera_layout)],
+            immediate_size: 0,
+        });
+        let vertex = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let instance = wgpu::vertex_attr_array![
+            2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4
+        ];
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("mesh"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<crate::Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &vertex,
+                    }),
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: size_of::<Instance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &instance,
+                    }),
+                ],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(format.into())],
+            }),
+            primitive: wgpu::PrimitiveState { cull_mode: Some(wgpu::Face::Back), ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
+        Self { pipeline, camera_buffer, camera_group, instances: None, depth: None }
+    }
+
+    /// Clears the screen and draws the 3D scene.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        size: [u32; 2],
+        clear: wgpu::Color,
+        scene: &Scene3d,
+        meshes: &Meshes,
+    ) {
+        if self.depth.as_ref().is_none_or(|(_, s)| *s != size) {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("depth"),
+                size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            });
+            self.depth = Some((texture.create_view(&Default::default()), size));
+        }
+        let matrix = scene.camera.view_projection(size[0] as f32 / size[1] as f32);
+        queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
+
+        let data: Vec<Instance> = scene.objects.iter().map(|(_, i)| *i).collect();
+        let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mesh instances"),
+            contents: bytemuck::cast_slice(&data),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let instances = self.instances.insert(instances);
+        let Some((depth, _)) = &self.depth else { return };
+
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.camera_group, &[]);
+        pass.set_vertex_buffer(1, instances.slice(..));
+        for (index, (mesh, _)) in scene.objects.iter().enumerate() {
+            let mesh = &meshes.meshes[mesh.0];
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.count, 0, index as u32..index as u32 + 1);
+        }
+    }
+}

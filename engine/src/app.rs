@@ -8,7 +8,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::{gpu::Gpu, sprite::SpriteRenderer, ui::UiLayer, Assets, Input, SpriteBatch};
+use crate::{gpu::Gpu, render3d::Renderer3d, sprite::SpriteRenderer, ui::UiLayer, Assets, Meshes, Scene3d, Input, SpriteBatch};
 
 /// A game implements this trait; the engine calls it from the game loop.
 pub trait Game {
@@ -18,6 +18,10 @@ pub trait Game {
     /// Queue this frame's sprites.
     fn render(&mut self, batch: &mut SpriteBatch, assets: &mut Assets);
     /// Optional panels drawn over the scene. `viewport` is the window size in pixels.
+    /// Optional: add meshes once, after `start`.
+    fn start_3d(&mut self, _meshes: &mut Meshes) {}
+    /// Optional 3D objects, drawn behind the sprites.
+    fn render_3d(&mut self, _scene: &mut Scene3d) {}
     fn ui(&mut self, _ui: &mut egui::Ui, _viewport: glam::Vec2) {}
 }
 
@@ -55,11 +59,14 @@ struct State {
     assets: Assets,
     sprites: SpriteRenderer,
     ui: UiLayer,
+    meshes: Meshes,
+    renderer3d: Renderer3d,
+    scene3d: Scene3d,
 }
 
 impl<G: Game> App<G> {
     fn draw(&mut self) {
-        let Some(State { gpu, assets, sprites, ui }) = &mut self.state else { return };
+        let Some(State { gpu, assets, sprites, ui, meshes, renderer3d, scene3d }) = &mut self.state else { return };
 
         let now = Instant::now();
         // Cap the step so a stall does not teleport objects.
@@ -80,6 +87,14 @@ impl<G: Game> App<G> {
         };
         let view = texture.texture.create_view(&Default::default());
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let background = wgpu::Color { r: 0.007, g: 0.008, b: 0.011, a: 1.0 };
+        scene3d.clear();
+        self.game.render_3d(scene3d);
+        let has_3d = !scene3d.is_empty();
+        if has_3d {
+            let size = [gpu.config.width, gpu.config.height];
+            renderer3d.draw(&gpu.device, &gpu.queue, &mut encoder, &view, size, background, scene3d, meshes);
+        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -87,7 +102,8 @@ impl<G: Game> App<G> {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.007, g: 0.008, b: 0.011, a: 1.0 }),
+                        // Keep the 3D picture if there is one.
+                        load: if has_3d { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(background) },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -141,7 +157,11 @@ impl<G: Game> ApplicationHandler for App<G> {
         self.last = Instant::now();
         self.stats_since = Instant::now();
         let ui = UiLayer::new(&gpu.window, &gpu.device, gpu.config.format);
-        self.state = Some(State { gpu, assets, sprites, ui });
+        let mut meshes = Meshes::new(&gpu.device);
+        self.game.start_3d(&mut meshes);
+        let renderer3d = Renderer3d::new(&gpu.device, gpu.config.format);
+        let scene3d = Scene3d::default();
+        self.state = Some(State { gpu, assets, sprites, ui, meshes, renderer3d, scene3d });
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {

@@ -9,6 +9,7 @@ egui = { version = "0.38", features = ["default_fonts"] }
 egui-wgpu = "0.38"
 egui-winit = "0.38"
 glam = { version = "0.34.4", features = ["bytemuck", "serde"] }
+gltf = "1.4.1"
 hecs = "0.11.4"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 kira = "0.12.6"
