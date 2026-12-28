@@ -15,6 +15,7 @@ pub struct Assets {
     sampler: wgpu::Sampler,
     textures: Vec<wgpu::BindGroup>,
     by_path: HashMap<PathBuf, TextureId>,
+    missing: Option<TextureId>,
 }
 
 impl Assets {
@@ -52,6 +53,7 @@ impl Assets {
             sampler,
             textures: Vec::new(),
             by_path: HashMap::new(),
+            missing: None,
         }
     }
 
@@ -65,6 +67,24 @@ impl Assets {
         let id = self.create_texture(pixels.width(), pixels.height(), &pixels);
         self.by_path.insert(path.to_owned(), id);
         Ok(id)
+    }
+
+    /// Like `load_texture`, but a bad file gives a magenta square (logged once).
+    pub fn texture_or_missing(&mut self, path: impl AsRef<Path>) -> TextureId {
+        let path = path.as_ref();
+        match self.load_texture(path) {
+            Ok(id) => id,
+            Err(error) => {
+                log::warn!("could not load {}: {error}", path.display());
+                let id = match self.missing {
+                    Some(id) => id,
+                    None => self.create_texture(1, 1, &[255, 0, 255, 255]),
+                };
+                self.missing = Some(id);
+                self.by_path.insert(path.to_owned(), id);
+                id
+            }
+        }
     }
 
     /// Makes a texture from RGBA bytes (4 per pixel, row by row).

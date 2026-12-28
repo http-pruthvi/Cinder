@@ -16,7 +16,7 @@ pub trait Game {
     fn start(&mut self, assets: &mut Assets);
     fn update(&mut self, delta_seconds: f32, input: &Input);
     /// Queue this frame's sprites.
-    fn render(&mut self, batch: &mut SpriteBatch);
+    fn render(&mut self, batch: &mut SpriteBatch, assets: &mut Assets);
 }
 
 /// Opens a window and runs the game until the window is closed or Esc is pressed.
@@ -64,7 +64,8 @@ impl<G: Game> App<G> {
         self.last = now;
 
         self.batch.clear();
-        self.game.render(&mut self.batch);
+        self.input.end_update();
+        self.game.render(&mut self.batch, assets);
         let viewport = glam::vec2(gpu.config.width as f32, gpu.config.height as f32);
         sprites.prepare(&gpu.device, &gpu.queue, &self.batch, viewport);
 

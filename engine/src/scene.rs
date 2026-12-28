@@ -1,0 +1,165 @@
+//! Scenes: entities with components, saved to and loaded from JSON.
+
+use std::{fs, io, path::Path};
+
+use glam::Vec2;
+use serde::{Deserialize, Serialize};
+
+use crate::{Assets, Sprite, SpriteBatch};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Name(pub String);
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Transform {
+    pub position: Vec2,
+    pub size: Vec2,
+    pub rotation: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SpriteRender {
+    /// Path of the PNG, relative to the asset folder.
+    pub texture: String,
+    pub color: [f32; 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Velocity(pub Vec2);
+
+/// One entity as written in a scene file.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct EntityData {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<Name>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transform: Option<Transform>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sprite: Option<SpriteRender>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    velocity: Option<Velocity>,
+}
+
+#[derive(Default)]
+pub struct Scene {
+    pub world: hecs::World,
+    /// Entities in creation order, which is also draw and save order.
+    order: Vec<hecs::Entity>,
+}
+
+impl Scene {
+    pub fn spawn(&mut self, components: impl hecs::DynamicBundle) -> hecs::Entity {
+        let entity = self.world.spawn(components);
+        self.order.push(entity);
+        entity
+    }
+
+    pub fn despawn(&mut self, entity: hecs::Entity) {
+        if self.world.despawn(entity).is_ok() {
+            self.order.retain(|&e| e != entity);
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    pub fn draw(&self, batch: &mut SpriteBatch, assets: &mut Assets, asset_dir: &Path) {
+        for &entity in &self.order {
+            let Ok(entity) = self.world.entity(entity) else { continue };
+            let (Some(transform), Some(sprite)) =
+                (entity.get::<&Transform>(), entity.get::<&SpriteRender>())
+            else {
+                continue;
+            };
+            let texture = assets.texture_or_missing(asset_dir.join(&sprite.texture));
+            batch.draw(Sprite {
+                texture,
+                position: transform.position,
+                size: transform.size,
+                rotation: transform.rotation,
+                color: sprite.color,
+            });
+        }
+    }
+
+    pub fn to_json(&self) -> serde_json::Result<String> {
+        let entities: Vec<EntityData> = self
+            .order
+            .iter()
+            .filter_map(|&e| self.world.entity(e).ok())
+            .map(|e| EntityData {
+                name: e.get::<&Name>().map(|c| (*c).clone()),
+                transform: e.get::<&Transform>().map(|c| *c),
+                sprite: e.get::<&SpriteRender>().map(|c| (*c).clone()),
+                velocity: e.get::<&Velocity>().map(|c| *c),
+            })
+            .collect();
+        serde_json::to_string_pretty(&entities)
+    }
+
+    pub fn from_json(json: &str) -> serde_json::Result<Self> {
+        let mut scene = Self::default();
+        for data in serde_json::from_str::<Vec<EntityData>>(json)? {
+            let mut builder = hecs::EntityBuilder::new();
+            if let Some(c) = data.name {
+                builder.add(c);
+            }
+            if let Some(c) = data.transform {
+                builder.add(c);
+            }
+            if let Some(c) = data.sprite {
+                builder.add(c);
+            }
+            if let Some(c) = data.velocity {
+                builder.add(c);
+            }
+            scene.spawn(builder.build());
+        }
+        Ok(scene)
+    }
+
+    pub fn save(&self, path: impl AsRef<Path>) -> io::Result<()> {
+        fs::write(path, self.to_json()?)
+    }
+
+    pub fn load(path: impl AsRef<Path>) -> io::Result<Self> {
+        Ok(Self::from_json(&fs::read_to_string(path)?)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::vec2;
+
+    #[test]
+    fn saved_scene_reloads_identically() {
+        let mut scene = Scene::default();
+        scene.spawn((
+            Name("player".into()),
+            Transform { position: vec2(1.5, -2.0), size: vec2(32.0, 32.0), rotation: 0.3 },
+            SpriteRender { texture: "ball.png".into(), color: [1.0, 0.1, 0.2, 1.0] },
+            Velocity(vec2(10.0, 0.0)),
+        ));
+        scene.spawn((Name("marker".into()),));
+
+        let json = scene.to_json().unwrap();
+        let loaded = Scene::from_json(&json).unwrap();
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.to_json().unwrap(), json);
+    }
+
+    #[test]
+    fn despawned_entities_are_not_saved() {
+        let mut scene = Scene::default();
+        let entity = scene.spawn((Name("gone".into()),));
+        scene.despawn(entity);
+        assert!(scene.is_empty());
+        assert_eq!(scene.to_json().unwrap(), "[]");
+    }
+}
