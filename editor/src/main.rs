@@ -1,0 +1,325 @@
+//! Cinder editor: hierarchy, inspector, viewport and Play/Stop.
+
+mod gizmo;
+
+use std::path::Path;
+
+use cinder::{
+    egui, vec2, Assets, Camera2d, Game, Input, Name, Scene, Sprite, SpriteBatch, SpriteRender,
+    TextureId, Transform, Vec2, Velocity,
+};
+use gizmo::Handle;
+
+const SCENE_FILE: &str = "scene.json";
+const BOUNDS: Vec2 = Vec2::new(400.0, 280.0);
+const ASSET_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
+
+#[derive(Default)]
+struct Editor {
+    scene: Scene,
+    camera: Camera2d,
+    selected: Option<cinder::hecs::Entity>,
+    /// The scene as it was when Play was pressed; `Some` while playing.
+    snapshot: Option<String>,
+    /// Offset from the pointer to the centre of the entity being dragged.
+    drag: Option<Vec2>,
+    /// The gizmo handle in use, with the transform and pointer at the start.
+    handle: Option<(Handle, (Transform, Vec2))>,
+    /// PNG files found in the asset folder.
+    textures: Vec<String>,
+    white: Option<TextureId>,
+    status: String,
+    created: u32,
+}
+
+impl Editor {
+    fn add_entity(&mut self) {
+        self.created += 1;
+        let entity = self.scene.spawn((
+            Name(format!("Entity {}", self.created)),
+            Transform { position: self.camera.position, size: Vec2::splat(64.0), rotation: 0.0 },
+            SpriteRender { texture: "ball.png".into(), color: [1.0, 0.35, 0.05, 1.0] },
+        ));
+        self.selected = Some(entity);
+    }
+
+    fn play(&mut self) {
+        match self.scene.to_json() {
+            Ok(json) => self.snapshot = Some(json),
+            Err(error) => self.status = format!("Cannot play: {error}"),
+        }
+    }
+
+    fn stop(&mut self) {
+        let Some(json) = self.snapshot.take() else { return };
+        match Scene::from_json(&json) {
+            Ok(scene) => self.replace_scene(scene),
+            Err(error) => self.status = format!("Cannot restore: {error}"),
+        }
+    }
+
+    /// Entity ids belong to one scene, so a new scene clears the selection.
+    fn replace_scene(&mut self, scene: Scene) {
+        self.scene = scene;
+        self.selected = None;
+        self.drag = None;
+        self.handle = None;
+    }
+
+    fn scan_assets(&mut self) {
+        match std::fs::read_dir(ASSET_DIR) {
+            Ok(entries) => {
+                self.textures = entries
+                    .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                    .filter(|name| name.to_lowercase().ends_with(".png"))
+                    .collect();
+                self.textures.sort();
+            }
+            Err(error) => self.status = format!("Cannot read assets: {error}"),
+        }
+    }
+
+    fn asset_browser(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Assets");
+            if ui.button("Refresh").clicked() {
+                self.scan_assets();
+            }
+            ui.label("Click a file to use it on the selected entity.");
+        });
+        ui.horizontal_wrapped(|ui| {
+            for name in &self.textures {
+                if !ui.button(name).clicked() {
+                    continue;
+                }
+                let Some(entity) = self.selected else {
+                    self.status = "Select an entity first.".to_owned();
+                    continue;
+                };
+                if let Ok(mut sprite) = self.scene.world.get::<&mut SpriteRender>(entity) {
+                    sprite.texture = name.clone();
+                }
+            }
+        });
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if self.snapshot.is_some() {
+                if ui.button("Stop").clicked() {
+                    self.stop();
+                }
+            } else {
+                if ui.button("Play").clicked() {
+                    self.play();
+                }
+                if ui.button("Save").clicked() {
+                    self.status = match self.scene.save(SCENE_FILE) {
+                        Ok(()) => format!("Saved {SCENE_FILE}"),
+                        Err(error) => format!("Save failed: {error}"),
+                    };
+                }
+                if ui.button("Load").clicked() {
+                    match Scene::load(SCENE_FILE) {
+                        Ok(scene) => {
+                            self.replace_scene(scene);
+                            self.status = format!("Loaded {SCENE_FILE}");
+                        }
+                        Err(error) => self.status = format!("Load failed: {error}"),
+                    }
+                }
+            }
+            ui.label(&self.status);
+        });
+    }
+
+    fn hierarchy(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Hierarchy");
+        ui.horizontal(|ui| {
+            if ui.button("Add").clicked() {
+                self.add_entity();
+            }
+            if ui.button("Delete").clicked() {
+                if let Some(entity) = self.selected.take() {
+                    self.scene.despawn(entity);
+                }
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for &entity in self.scene.entities() {
+                let name = self
+                    .scene
+                    .world
+                    .get::<&Name>(entity)
+                    .map_or_else(|_| "(unnamed)".to_owned(), |n| n.0.clone());
+                ui.push_id(entity, |ui| {
+                    if ui.selectable_label(self.selected == Some(entity), name).clicked() {
+                        self.selected = Some(entity);
+                    }
+                });
+            }
+        });
+    }
+
+    fn inspector(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Inspector");
+        let Some(entity) = self.selected else {
+            ui.label("Select an entity.");
+            return;
+        };
+        let world = &mut self.scene.world;
+        if let Ok(mut name) = world.get::<&mut Name>(entity) {
+            ui.text_edit_singleline(&mut name.0);
+        }
+        if let Ok(mut t) = world.get::<&mut Transform>(entity) {
+            ui.separator();
+            ui.label("Transform");
+            row(ui, "X", &mut t.position.x, 1.0);
+            row(ui, "Y", &mut t.position.y, 1.0);
+            row(ui, "Width", &mut t.size.x, 1.0);
+            row(ui, "Height", &mut t.size.y, 1.0);
+            row(ui, "Rotation", &mut t.rotation, 0.01);
+            t.size = t.size.max(Vec2::ONE);
+        }
+        if let Ok(mut sprite) = world.get::<&mut SpriteRender>(entity) {
+            ui.separator();
+            ui.label("Sprite");
+            ui.text_edit_singleline(&mut sprite.texture);
+            ui.color_edit_button_rgba_unmultiplied(&mut sprite.color);
+        }
+
+        ui.separator();
+        let mut moving = world.get::<&Velocity>(entity).is_ok();
+        if ui.checkbox(&mut moving, "Velocity").changed() {
+            if moving {
+                let _ = world.insert_one(entity, Velocity(vec2(120.0, 90.0)));
+            } else {
+                let _ = world.remove_one::<Velocity>(entity);
+            }
+        }
+        if let Ok(mut velocity) = world.get::<&mut Velocity>(entity) {
+            row(ui, "Speed X", &mut velocity.0.x, 1.0);
+            row(ui, "Speed Y", &mut velocity.0.y, 1.0);
+        }
+    }
+
+    /// Mouse in the scene: click to select, drag to move, right-drag to pan, scroll to zoom.
+    fn viewport_mouse(&mut self, ui: &egui::Ui, viewport: Vec2) {
+        let context = ui.ctx();
+        let over_panel = context.egui_wants_pointer_input();
+        let scale = context.pixels_per_point();
+        let (pointer, pressed, down, pan, delta, scroll) = ui.input(|i| {
+            (
+                i.pointer.latest_pos(),
+                i.pointer.primary_pressed(),
+                i.pointer.primary_down(),
+                i.pointer.secondary_down(),
+                i.pointer.delta(),
+                i.smooth_scroll_delta().y,
+            )
+        });
+        if !down {
+            self.handle = None;
+            self.drag = None;
+        }
+        let Some(pointer) = pointer else { return };
+        let world = self.camera.screen_to_world(vec2(pointer.x, pointer.y) * scale, viewport);
+
+        if !over_panel {
+            // Handles of the current selection come before picking another entity.
+            let grabbed = self.selected.and_then(|e| {
+                let t = *self.scene.world.get::<&Transform>(e).ok()?;
+                Some((gizmo::hit(&t, self.camera.zoom, world)?, (t, world)))
+            });
+            if pressed && grabbed.is_some() {
+                self.handle = grabbed;
+            } else if pressed {
+                self.selected = self.scene.pick(world);
+                self.drag = self.selected.and_then(|e| {
+                    self.scene.world.get::<&Transform>(e).ok().map(|t| t.position - world)
+                });
+            }
+            if pan {
+                self.camera.position += vec2(-delta.x, delta.y) * scale / self.camera.zoom;
+            }
+            self.camera.zoom = (self.camera.zoom * (scroll * 0.002).exp()).clamp(0.1, 10.0);
+        }
+        if let (Some((handle, start)), Some(entity)) = (self.handle, self.selected) {
+            if let Ok(mut t) = self.scene.world.get::<&mut Transform>(entity) {
+                *t = gizmo::drag(handle, start, world);
+            }
+        }
+        if let (Some(offset), Some(entity)) = (self.drag, self.selected) {
+            if let Ok(mut t) = self.scene.world.get::<&mut Transform>(entity) {
+                t.position = world + offset;
+            }
+        }
+    }
+}
+
+fn row(ui: &mut egui::Ui, label: &str, value: &mut f32, speed: f32) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        ui.add(egui::DragValue::new(value).speed(speed));
+    });
+}
+
+impl Game for Editor {
+    fn start(&mut self, assets: &mut Assets) {
+        self.white = Some(assets.create_texture(1, 1, &[255; 4]));
+        self.scan_assets();
+        for _ in 0..3 {
+            self.add_entity();
+        }
+        for (i, &entity) in self.scene.entities().iter().enumerate() {
+            if let Ok(mut t) = self.scene.world.get::<&mut Transform>(entity) {
+                t.position = vec2((i as f32 - 1.0) * 120.0, 0.0);
+            }
+        }
+    }
+
+    fn update(&mut self, dt: f32, _input: &Input) {
+        if self.snapshot.is_some() {
+            self.scene.move_bodies(dt, BOUNDS);
+        }
+    }
+
+    fn render(&mut self, batch: &mut SpriteBatch, assets: &mut Assets) {
+        batch.camera = self.camera;
+        let asset_dir = Path::new(ASSET_DIR);
+        self.scene.draw(batch, assets, asset_dir);
+
+        // Outline around the selected entity.
+        let (Some(entity), Some(white)) = (self.selected, self.white) else { return };
+        let Ok(t) = self.scene.world.get::<&Transform>(entity) else { return };
+        let thick = 2.0 / self.camera.zoom;
+        let half = t.size / 2.0;
+        let turn = Vec2::from_angle(t.rotation);
+        for (offset, size) in [
+            (vec2(0.0, half.y), vec2(t.size.x, thick)),
+            (vec2(0.0, -half.y), vec2(t.size.x, thick)),
+            (vec2(half.x, 0.0), vec2(thick, t.size.y)),
+            (vec2(-half.x, 0.0), vec2(thick, t.size.y)),
+        ] {
+            batch.draw(Sprite {
+                rotation: t.rotation,
+                ..Sprite::new(white, t.position + turn.rotate(offset), size)
+            });
+        }
+        gizmo::draw(batch, white, &t, self.camera.zoom);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, viewport: Vec2) {
+        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
+        egui::Panel::left("hierarchy").default_size(180.0).show(ui, |ui| self.hierarchy(ui));
+        egui::Panel::right("inspector").default_size(220.0).show(ui, |ui| self.inspector(ui));
+        egui::Panel::bottom("assets").show(ui, |ui| self.asset_browser(ui));
+        self.viewport_mouse(ui, viewport);
+    }
+}
+
+fn main() {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu=warn,naga=warn")).init();
+    cinder::run("Cinder Editor", Editor::default()).expect("event loop failed");
+}

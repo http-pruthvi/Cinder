@@ -68,6 +68,33 @@ impl Scene {
         self.order.is_empty()
     }
 
+    pub fn entities(&self) -> &[hecs::Entity] {
+        &self.order
+    }
+
+    /// Moves everything that has a velocity and bounces it inside `bounds`.
+    pub fn move_bodies(&mut self, dt: f32, bounds: Vec2) {
+        for (transform, velocity) in self.world.query_mut::<(&mut Transform, &mut Velocity)>() {
+            transform.position += velocity.0 * dt;
+            let (position, v) = (transform.position, &mut velocity.0);
+            if position.x.abs() > bounds.x {
+                v.x = -v.x.abs() * position.x.signum();
+            }
+            if position.y.abs() > bounds.y {
+                v.y = -v.y.abs() * position.y.signum();
+            }
+        }
+    }
+
+    /// The topmost entity whose rectangle contains `point`.
+    pub fn pick(&self, point: Vec2) -> Option<hecs::Entity> {
+        self.order.iter().rev().copied().find(|&entity| {
+            let Ok(t) = self.world.get::<&Transform>(entity) else { return false };
+            let local = Vec2::from_angle(-t.rotation).rotate(point - t.position);
+            local.abs().cmple(t.size / 2.0).all()
+        })
+    }
+
     pub fn draw(&self, batch: &mut SpriteBatch, assets: &mut Assets, asset_dir: &Path) {
         for &entity in &self.order {
             let Ok(entity) = self.world.entity(entity) else { continue };
@@ -152,6 +179,16 @@ mod tests {
         let loaded = Scene::from_json(&json).unwrap();
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded.to_json().unwrap(), json);
+    }
+
+    #[test]
+    fn pick_returns_the_topmost_entity() {
+        let mut scene = Scene::default();
+        let square = Transform { position: Vec2::ZERO, size: vec2(10.0, 10.0), rotation: 0.0 };
+        let _below = scene.spawn((square,));
+        let above = scene.spawn((square,));
+        assert_eq!(scene.pick(vec2(4.0, 4.0)), Some(above));
+        assert_eq!(scene.pick(vec2(20.0, 0.0)), None);
     }
 
     #[test]

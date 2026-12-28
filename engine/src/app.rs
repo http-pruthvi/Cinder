@@ -8,7 +8,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::{gpu::Gpu, sprite::SpriteRenderer, Assets, Input, SpriteBatch};
+use crate::{gpu::Gpu, sprite::SpriteRenderer, ui::UiLayer, Assets, Input, SpriteBatch};
 
 /// A game implements this trait; the engine calls it from the game loop.
 pub trait Game {
@@ -17,6 +17,8 @@ pub trait Game {
     fn update(&mut self, delta_seconds: f32, input: &Input);
     /// Queue this frame's sprites.
     fn render(&mut self, batch: &mut SpriteBatch, assets: &mut Assets);
+    /// Optional panels drawn over the scene. `viewport` is the window size in pixels.
+    fn ui(&mut self, _ui: &mut egui::Ui, _viewport: glam::Vec2) {}
 }
 
 /// Opens a window and runs the game until the window is closed or Esc is pressed.
@@ -52,11 +54,12 @@ struct State {
     gpu: Gpu,
     assets: Assets,
     sprites: SpriteRenderer,
+    ui: UiLayer,
 }
 
 impl<G: Game> App<G> {
     fn draw(&mut self) {
-        let Some(State { gpu, assets, sprites }) = &mut self.state else { return };
+        let Some(State { gpu, assets, sprites, ui }) = &mut self.state else { return };
 
         let now = Instant::now();
         // Cap the step so a stall does not teleport objects.
@@ -92,6 +95,15 @@ impl<G: Game> App<G> {
             });
             sprites.render(&mut pass, &self.batch, assets);
         }
+        ui.draw(
+            &gpu.window,
+            &gpu.device,
+            &gpu.queue,
+            &mut encoder,
+            &view,
+            [gpu.config.width, gpu.config.height],
+            |root| self.game.ui(root, viewport),
+        );
         gpu.queue.submit([encoder.finish()]);
         gpu.window.pre_present_notify();
         gpu.queue.present(texture);
@@ -128,19 +140,26 @@ impl<G: Game> ApplicationHandler for App<G> {
         self.game.start(&mut assets);
         self.last = Instant::now();
         self.stats_since = Instant::now();
-        self.state = Some(State { gpu, assets, sprites });
+        let ui = UiLayer::new(&gpu.window, &gpu.device, gpu.config.format);
+        self.state = Some(State { gpu, assets, sprites, ui });
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        let mut typing = false;
+        if let Some(state) = &mut self.state {
+            state.ui.on_window_event(&state.gpu.window, &event);
+            typing = state.ui.context.egui_wants_keyboard_input();
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     let down = event.state == ElementState::Pressed;
-                    if key == KeyCode::Escape && down {
+                    if key == KeyCode::Escape && down && !typing {
                         event_loop.exit();
                     }
-                    self.input.set(key, down);
+                    // Keys typed into a text box do not reach the game.
+                    self.input.set(key, down && !typing);
                 }
             }
             // Releases are not delivered to an unfocused window.

@@ -14,6 +14,12 @@ impl Default for Camera2d {
 }
 
 impl Camera2d {
+    /// Converts a window position (pixels, +Y down) to world space.
+    pub fn screen_to_world(&self, screen: Vec2, viewport: Vec2) -> Vec2 {
+        let offset = screen - viewport / 2.0;
+        self.position + Vec2::new(offset.x, -offset.y) / self.zoom
+    }
+
     /// Matrix that maps world space to clip space for a viewport of this size.
     pub fn view_projection(&self, viewport: Vec2) -> Mat4 {
         let half = viewport / (2.0 * self.zoom);
