@@ -1,8 +1,16 @@
-//! Cinder engine: owns the window, the GPU and the game loop.
+//! Cinder engine: window, game loop and 2D renderer.
 
 mod app;
+mod assets;
+mod camera;
 mod gpu;
+mod input;
+mod sprite;
 
 pub use app::{run, Game};
-pub use gpu::Frame;
-pub use wgpu;
+pub use assets::{Assets, TextureId};
+pub use camera::Camera2d;
+pub use glam::{vec2, Vec2};
+pub use input::Input;
+pub use sprite::{Sprite, SpriteBatch};
+pub use winit::keyboard::KeyCode;

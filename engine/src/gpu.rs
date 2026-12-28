@@ -1,11 +1,6 @@
 use std::sync::Arc;
 use winit::{event_loop::ActiveEventLoop, window::Window};
 
-/// What a game needs in order to draw one frame.
-pub struct Frame<'a, 'pass> {
-    pub pass: &'a mut wgpu::RenderPass<'pass>,
-}
-
 pub(crate) struct Gpu {
     pub window: Arc<Window>,
     pub device: wgpu::Device,
