@@ -116,31 +116,89 @@ struct GpuMesh {
     bounds: Bounds,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
-    count: u32,
+    parts: Vec<(std::ops::Range<u32>, wgpu::BindGroup)>,
 }
 
 /// Meshes on the GPU.
 pub struct Meshes {
     device: wgpu::Device,
+    queue: wgpu::Queue,
+    texture_layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
     meshes: Vec<GpuMesh>,
     /// Meshes loaded by name; `None` marks one that failed.
     by_name: HashMap<String, Option<MeshId>>,
 }
 
 impl Meshes {
-    pub(crate) fn new(device: &wgpu::Device) -> Self {
-        Self { device: device.clone(), meshes: Vec::new(), by_name: HashMap::new() }
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("mesh"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            texture_layout: texture_layout(device),
+            sampler,
+            meshes: Vec::new(),
+            by_name: HashMap::new(),
+        }
+    }
+
+    fn texture(&self, width: u32, height: u32, rgba: &[u8]) -> wgpu::BindGroup {
+        let texture = self.device.create_texture_with_data(
+            &self.queue,
+            &wgpu::TextureDescriptor {
+                label: Some("mesh texture"),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            Default::default(),
+            rgba,
+        );
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("mesh texture"),
+            layout: &self.texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&texture.create_view(&Default::default())),
+                },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+            ],
+        })
     }
 
     pub fn add(&mut self, data: &MeshData) -> MeshId {
         let buffer = |contents: &[u8], usage| {
             self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("mesh"), contents, usage })
         };
+        let part = |indices, image: Option<usize>| {
+            let group = match image.and_then(|i| data.images.get(i)) {
+                Some(image) => self.texture(image.width, image.height, &image.rgba),
+                None => self.texture(1, 1, &[255; 4]),
+            };
+            (indices, group)
+        };
+        let mut parts: Vec<_> = data.parts.iter().map(|p| part(p.indices.clone(), p.image)).collect();
+        if parts.is_empty() {
+            parts.push(part(0..data.indices.len() as u32, None));
+        }
         self.meshes.push(GpuMesh {
             bounds: Bounds::of(data),
             vertices: buffer(bytemuck::cast_slice(&data.vertices), wgpu::BufferUsages::VERTEX),
             indices: buffer(bytemuck::cast_slice(&data.indices), wgpu::BufferUsages::INDEX),
-            count: data.indices.len() as u32,
+            parts,
         });
         MeshId(self.meshes.len() - 1)
     }
@@ -169,6 +227,30 @@ impl Meshes {
     pub fn bounds(&self, id: MeshId) -> Bounds {
         self.meshes[id.0].bounds
     }
+}
+
+fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("mesh texture"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    })
 }
 
 pub(crate) struct Renderer3d {
@@ -209,10 +291,12 @@ impl Renderer3d {
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("mesh"),
-            bind_group_layouts: &[Some(&camera_layout)],
+            bind_group_layouts: &[Some(&camera_layout), Some(&texture_layout(device))],
             immediate_size: 0,
         });
-        let vertex = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let vertex = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 7 => Float32x2, 8 => Float32x4
+        ];
         let instance = wgpu::vertex_attr_array![
             2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4
         ];
@@ -326,7 +410,10 @@ impl Renderer3d {
             let mesh = &meshes.meshes[mesh.0];
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.count, 0, index as u32..index as u32 + 1);
+            for (indices, texture) in &mesh.parts {
+                pass.set_bind_group(1, texture, &[]);
+                pass.draw_indexed(indices.clone(), 0, index as u32..index as u32 + 1);
+            }
         }
     }
 }

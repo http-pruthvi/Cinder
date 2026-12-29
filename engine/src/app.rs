@@ -165,7 +165,7 @@ impl<G: Game> ApplicationHandler for App<G> {
         self.last = Instant::now();
         self.stats_since = Instant::now();
         let ui = UiLayer::new(&gpu.window, &gpu.device, gpu.ui_format);
-        let mut meshes = Meshes::new(&gpu.device);
+        let mut meshes = Meshes::new(&gpu.device, &gpu.queue);
         self.game.start_3d(&mut meshes);
         let renderer3d = Renderer3d::new(&gpu.device, gpu.config.format);
         let scene3d = Scene3d::default();
