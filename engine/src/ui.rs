@@ -40,7 +40,7 @@ impl UiLayer {
         build: impl FnMut(&mut egui::Ui),
     ) {
         let input = self.state.take_egui_input(window);
-        let output = self.context.run_ui(input, build);
+        let mut output = self.context.run_ui(input, build);
         self.state.handle_platform_output(window, output.platform_output);
 
         let jobs = self.context.tessellate(output.shapes, output.pixels_per_point);
@@ -71,5 +71,7 @@ impl UiLayer {
         for id in &output.textures_delta.free {
             self.renderer.free_texture(id);
         }
+        // Debug builds panic if the delta is dropped while it still has entries.
+        output.textures_delta.clear();
     }
 }
