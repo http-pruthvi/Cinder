@@ -3,7 +3,7 @@
 A small game engine in Rust, built step by step. Current state: Phase 4 done; Phase 5 started (3D meshes, perspective camera, lighting, glTF). The editor is still 2D only.
 
 ## Requirements
-- Rust (latest stable), installed with rustup
+- Rust 1.95 or newer (`rustup update stable`)
 - Windows: Visual Studio Build Tools with "Desktop development with C++" (rustup asks for it)
 
 ## Run

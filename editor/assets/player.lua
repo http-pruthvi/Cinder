@@ -8,7 +8,7 @@ function update(entity, dt, keys)
 
     if entity.vx then
         entity.vx = direction * speed
-        if keys.space and math.abs(entity.vy) < 1 then
+        if keys.space and entity.grounded then
             entity.vy = 420
             entity.sound = "jump.wav"
         end

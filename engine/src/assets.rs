@@ -69,6 +69,13 @@ impl Assets {
         Ok(id)
     }
 
+    /// Makes files that failed to load be tried again on next use.
+    pub fn retry_missing(&mut self) {
+        if let Some(missing) = self.missing {
+            self.by_path.retain(|_, id| *id != missing);
+        }
+    }
+
     /// Like `load_texture`, but a bad file gives a magenta square (logged once).
     pub fn texture_or_missing(&mut self, path: impl AsRef<Path>) -> TextureId {
         let path = path.as_ref();

@@ -30,6 +30,7 @@ struct Editor {
     handle: Option<(Handle, (Transform, Vec2))>,
     /// PNG files found in the asset folder.
     textures: Vec<String>,
+    reload_missing: bool,
     white: Option<TextureId>,
     status: String,
     created: u32,
@@ -93,6 +94,7 @@ impl Editor {
             ui.heading("Assets");
             if ui.button("Refresh").clicked() {
                 self.scan_assets();
+                self.reload_missing = true;
             }
             ui.label("Click a file to use it on the selected entity.");
         });
@@ -158,11 +160,10 @@ impl Editor {
             if ui.button("Add").clicked() {
                 self.add_entity();
             }
-            if ui.button("Delete").clicked() {
-                if let Some(entity) = self.selected.take() {
+            if ui.button("Delete").clicked()
+                && let Some(entity) = self.selected.take() {
                     self.scene.despawn(entity);
                 }
-            }
         });
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -295,16 +296,14 @@ impl Editor {
             }
             self.camera.zoom = (self.camera.zoom * (scroll * 0.002).exp()).clamp(0.1, 10.0);
         }
-        if let (Some((handle, start)), Some(entity)) = (self.handle, self.selected) {
-            if let Ok(mut t) = self.scene.world.get::<&mut Transform>(entity) {
+        if let (Some((handle, start)), Some(entity)) = (self.handle, self.selected)
+            && let Ok(mut t) = self.scene.world.get::<&mut Transform>(entity) {
                 *t = gizmo::drag(handle, start, world);
             }
-        }
-        if let (Some(offset), Some(entity)) = (self.drag, self.selected) {
-            if let Ok(mut t) = self.scene.world.get::<&mut Transform>(entity) {
+        if let (Some(offset), Some(entity)) = (self.drag, self.selected)
+            && let Ok(mut t) = self.scene.world.get::<&mut Transform>(entity) {
                 t.position = world + offset;
             }
-        }
     }
 }
 
@@ -336,6 +335,11 @@ impl Game for Editor {
         }
     }
 
+    /// Esc must not throw away unsaved work.
+    fn quit_on_escape(&self) -> bool {
+        false
+    }
+
     fn update(&mut self, dt: f32, input: &Input) {
         if let Some(runtime) = &mut self.runtime {
             self.scene.move_bodies(dt, BOUNDS);
@@ -356,6 +360,9 @@ impl Game for Editor {
 
     fn render(&mut self, batch: &mut SpriteBatch, assets: &mut Assets) {
         batch.camera = self.camera;
+        if std::mem::take(&mut self.reload_missing) {
+            assets.retry_missing();
+        }
         let asset_dir = Path::new(ASSET_DIR);
         self.scene.draw(batch, assets, asset_dir);
 

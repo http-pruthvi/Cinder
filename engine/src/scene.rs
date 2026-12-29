@@ -96,7 +96,9 @@ impl Scene {
 
     /// Moves everything that has a velocity and bounces it inside `bounds`.
     pub fn move_bodies(&mut self, dt: f32, bounds: Vec2) {
-        for (transform, velocity) in self.world.query_mut::<(&mut Transform, &mut Velocity)>() {
+        // Physics bodies are left to the physics engine.
+        let query = self.world.query_mut::<hecs::Without<(&mut Transform, &mut Velocity), &RigidBody>>();
+        for (transform, velocity) in query {
             transform.position += velocity.0 * dt;
             let (position, v) = (transform.position, &mut velocity.0);
             if position.x.abs() > bounds.x {

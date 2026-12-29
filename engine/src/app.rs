@@ -14,14 +14,18 @@ use crate::{gpu::Gpu, render3d::Renderer3d, sprite::SpriteRenderer, ui::UiLayer,
 pub trait Game {
     /// Called once, after the GPU is ready. Load textures here.
     fn start(&mut self, assets: &mut Assets);
+    /// Return false to stop Esc from closing the window.
+    fn quit_on_escape(&self) -> bool {
+        true
+    }
     fn update(&mut self, delta_seconds: f32, input: &Input);
     /// Queue this frame's sprites.
     fn render(&mut self, batch: &mut SpriteBatch, assets: &mut Assets);
-    /// Optional panels drawn over the scene. `viewport` is the window size in pixels.
     /// Optional: add meshes once, after `start`.
     fn start_3d(&mut self, _meshes: &mut Meshes) {}
     /// Optional 3D objects, drawn behind the sprites.
     fn render_3d(&mut self, _scene: &mut Scene3d) {}
+    /// Optional panels drawn over the scene. `viewport` is the window size in pixels.
     fn ui(&mut self, _ui: &mut egui::Ui, _viewport: glam::Vec2) {}
 }
 
@@ -111,12 +115,16 @@ impl<G: Game> App<G> {
             });
             sprites.render(&mut pass, &self.batch, assets);
         }
+        let ui_view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(gpu.ui_format),
+            ..Default::default()
+        });
         ui.draw(
             &gpu.window,
             &gpu.device,
             &gpu.queue,
             &mut encoder,
-            &view,
+            &ui_view,
             [gpu.config.width, gpu.config.height],
             |root| self.game.ui(root, viewport),
         );
@@ -156,7 +164,7 @@ impl<G: Game> ApplicationHandler for App<G> {
         self.game.start(&mut assets);
         self.last = Instant::now();
         self.stats_since = Instant::now();
-        let ui = UiLayer::new(&gpu.window, &gpu.device, gpu.config.format);
+        let ui = UiLayer::new(&gpu.window, &gpu.device, gpu.ui_format);
         let mut meshes = Meshes::new(&gpu.device);
         self.game.start_3d(&mut meshes);
         let renderer3d = Renderer3d::new(&gpu.device, gpu.config.format);
@@ -175,7 +183,7 @@ impl<G: Game> ApplicationHandler for App<G> {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let PhysicalKey::Code(key) = event.physical_key {
                     let down = event.state == ElementState::Pressed;
-                    if key == KeyCode::Escape && down && !typing {
+                    if key == KeyCode::Escape && down && !typing && self.game.quit_on_escape() {
                         event_loop.exit();
                     }
                     // Keys typed into a text box do not reach the game.

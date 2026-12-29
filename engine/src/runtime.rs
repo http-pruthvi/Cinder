@@ -4,7 +4,7 @@ use std::{collections::HashMap, fs, path::Path};
 
 use mlua::{Function, Lua, Table};
 use rapier2d::prelude::{
-    ColliderBuilder, PhysicsWorld, RigidBodyBuilder, RigidBodyHandle, Vector,
+    ColliderBuilder, PhysicsWorld, RigidBodyBuilder, RigidBodyHandle, Rotation, Vector,
 };
 
 use crate::{hecs::Entity, BodyKind, Input, KeyCode, Name, RigidBody, Scene, Script, Transform, Vec2};
@@ -67,7 +67,7 @@ impl Runtime {
                     BodyKind::Fixed => RigidBodyBuilder::fixed(),
                 };
                 let at = t.position / PIXELS_PER_METRE;
-                let half = t.size / (2.0 * PIXELS_PER_METRE);
+                let half = (t.size.abs() / (2.0 * PIXELS_PER_METRE)).max(Vec2::splat(0.01));
                 let (handle, _) = physics.insert(
                     builder.translation(Vector::new(at.x, at.y)).rotation(t.rotation),
                     ColliderBuilder::cuboid(half.x, half.y).restitution(body.restitution),
@@ -149,13 +149,11 @@ impl Runtime {
             if let Some(file) = requests.sound {
                 self.sounds.push(SoundRequest { file, x });
             }
-            if let Some(prefix) = requests.collect {
-                if self.collect(scene, entity, &prefix) > 0 {
-                    if let Some(file) = requests.collect_sound {
+            if let Some(prefix) = requests.collect
+                && self.collect(scene, entity, &prefix) > 0
+                    && let Some(file) = requests.collect_sound {
                         self.sounds.push(SoundRequest { file, x });
                     }
-                }
-            }
         }
 
         let Self { physics, bodies, .. } = self;
@@ -194,8 +192,20 @@ fn load_script(lua: &Lua, path: &Path) -> mlua::Result<Function> {
     environment.get("update")
 }
 
+/// True if something is holding the body up.
+fn is_grounded(physics: &PhysicsWorld, handle: RigidBodyHandle) -> bool {
+    physics.bodies[handle].colliders().iter().any(|&mine| {
+        physics.narrow_phase.contact_pairs_with(mine).any(|pair| {
+            // The normal points from the first collider to the second.
+            let down = if pair.collider1 == mine { 1.0 } else { -1.0 };
+            pair.has_any_active_contact()
+                && pair.manifolds().iter().any(|m| m.data.normal.y * down < -0.5)
+        })
+    })
+}
+
 /// Calls `update(entity, dt, keys)` and copies the changes back.
-/// Positions and speeds are in pixels. `vx`/`vy` exist only on physics bodies.
+/// Positions and speeds are in pixels. `vx`, `vy` and `grounded` exist only on physics bodies.
 fn run_script(
     lua: &Lua,
     update: &Function,
@@ -214,6 +224,7 @@ fn run_script(
         let velocity = physics.bodies[handle].linvel();
         table.set("vx", velocity.x * PIXELS_PER_METRE)?;
         table.set("vy", velocity.y * PIXELS_PER_METRE)?;
+        table.set("grounded", is_grounded(physics, handle))?;
     }
 
     update.call::<()>((&table, STEP, keys))?;
@@ -228,6 +239,9 @@ fn run_script(
         if position != before.position {
             let at = position / PIXELS_PER_METRE;
             body.set_translation(Vector::new(at.x, at.y), true);
+        }
+        if rotation != before.rotation {
+            body.set_rotation(Rotation::new(rotation), true);
         }
     }
     if let Ok(mut t) = scene.world.get::<&mut Transform>(entity) {
@@ -293,6 +307,40 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(scene.len(), 2);
         assert_eq!(runtime.take_sounds(), [SoundRequest { file: "coin.wav".into(), x: 0.0 }]);
+    }
+
+    #[test]
+    fn only_a_supported_body_is_grounded_and_scripts_can_rotate_bodies() {
+        let dir = std::env::temp_dir().join(format!("cinder-ground-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let script = "function update(e) e.rotation = 0.5; if e.grounded then e.sound = 'g' end end";
+        fs::write(dir.join("probe.lua"), script).unwrap();
+        let probe = || Script("probe.lua".into());
+
+        // In the air: never grounded, and the rotation must survive a physics step.
+        let mut scene = Scene::default();
+        let falling = scene.spawn((at(0.0, 500.0, 40.0, 40.0), body(BodyKind::Dynamic), probe()));
+        let mut errors = Vec::new();
+        let mut runtime = Runtime::new(&scene, &dir, &mut errors);
+        for _ in 0..10 {
+            runtime.update(&mut scene, STEP, &Input::default(), &mut errors);
+        }
+        assert!(runtime.take_sounds().is_empty());
+        let angle = scene.world.get::<&Transform>(falling).unwrap().rotation;
+        assert!((angle - 0.5).abs() < 0.05, "angle {angle}");
+
+        // Resting on a floor.
+        let mut scene = Scene::default();
+        scene.spawn((at(0.0, 0.0, 400.0, 20.0), body(BodyKind::Fixed)));
+        scene.spawn((at(0.0, 31.0, 40.0, 40.0), body(BodyKind::Dynamic), Script("rest.lua".into())));
+        fs::write(dir.join("rest.lua"), "function update(e) if e.grounded then e.sound = 'g' end end").unwrap();
+        let mut runtime = Runtime::new(&scene, &dir, &mut errors);
+        for _ in 0..30 {
+            runtime.update(&mut scene, STEP, &Input::default(), &mut errors);
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(!runtime.take_sounds().is_empty(), "never grounded");
+        assert!(errors.is_empty(), "{errors:?}");
     }
 
     #[test]

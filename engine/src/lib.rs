@@ -1,4 +1,4 @@
-//! Cinder engine: window, game loop and 2D renderer.
+//! Cinder engine: window, game loop, 2D and 3D rendering, scenes, physics, scripts and audio.
 
 mod app;
 mod assets;

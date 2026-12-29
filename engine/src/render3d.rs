@@ -106,7 +106,8 @@ pub(crate) struct Renderer3d {
     pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
     camera_group: wgpu::BindGroup,
-    instances: Option<wgpu::Buffer>,
+    instances: wgpu::Buffer,
+    capacity: usize,
     depth: Option<(wgpu::TextureView, [u32; 2])>,
 }
 
@@ -184,7 +185,18 @@ impl Renderer3d {
             multiview_mask: None,
             cache: None,
         });
-        Self { pipeline, camera_buffer, camera_group, instances: None, depth: None }
+        let capacity = 256;
+        let instances = Self::instance_buffer(device, capacity);
+        Self { pipeline, camera_buffer, camera_group, instances, capacity, depth: None }
+    }
+
+    fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("mesh instances"),
+            size: (capacity * size_of::<Instance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
     }
 
     /// Clears the screen and draws the 3D scene.
@@ -216,13 +228,12 @@ impl Renderer3d {
         let matrix = scene.camera.view_projection(size[0] as f32 / size[1] as f32);
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&matrix.to_cols_array()));
 
+        if scene.objects.len() > self.capacity {
+            self.capacity = scene.objects.len().next_power_of_two();
+            self.instances = Self::instance_buffer(device, self.capacity);
+        }
         let data: Vec<Instance> = scene.objects.iter().map(|(_, i)| *i).collect();
-        let instances = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mesh instances"),
-            contents: bytemuck::cast_slice(&data),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
-        let instances = self.instances.insert(instances);
+        queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&data));
         let Some((depth, _)) = &self.depth else { return };
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -241,7 +252,7 @@ impl Renderer3d {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.camera_group, &[]);
-        pass.set_vertex_buffer(1, instances.slice(..));
+        pass.set_vertex_buffer(1, self.instances.slice(..));
         for (index, (mesh, _)) in scene.objects.iter().enumerate() {
             let mesh = &meshes.meshes[mesh.0];
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));

@@ -7,6 +7,9 @@ pub(crate) struct Gpu {
     pub queue: wgpu::Queue,
     pub surface: wgpu::Surface<'static>,
     pub config: wgpu::SurfaceConfiguration,
+    /// egui expects a non-sRGB target. Same as the surface format if that
+    /// cannot be viewed both ways on this GPU.
+    pub ui_format: wgpu::TextureFormat,
 }
 
 impl Gpu {
@@ -28,12 +31,21 @@ impl Gpu {
                 .expect("could not open the GPU");
 
         let size = window.inner_size();
-        let config = surface
+        let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .expect("surface not supported by this GPU");
+        let can_reinterpret = adapter
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
+        let mut ui_format = config.format;
+        if can_reinterpret && config.format.is_srgb() {
+            ui_format = config.format.remove_srgb_suffix();
+            config.view_formats.push(ui_format);
+        }
         surface.configure(&device, &config);
 
-        Self { window, device, queue, surface, config }
+        Self { window, device, queue, surface, config, ui_format }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
