@@ -41,7 +41,7 @@ impl Game for Demo {
 
     fn render(&mut self, _batch: &mut SpriteBatch, _assets: &mut Assets) {}
 
-    fn render_3d(&mut self, scene: &mut Scene3d) {
+    fn render_3d(&mut self, scene: &mut Scene3d, _meshes: &mut Meshes) {
         (scene.camera.yaw, scene.camera.pitch, scene.camera.distance) = (self.yaw, self.pitch, self.distance);
         let Some(cube) = self.cube else { return };
         let floor = Mat4::from_translation(vec3(0.0, -0.1, 0.0)) * Mat4::from_scale(vec3(10.0, 0.2, 10.0));

@@ -24,7 +24,7 @@ pub trait Game {
     /// Optional: add meshes once, after `start`.
     fn start_3d(&mut self, _meshes: &mut Meshes) {}
     /// Optional 3D objects, drawn behind the sprites.
-    fn render_3d(&mut self, _scene: &mut Scene3d) {}
+    fn render_3d(&mut self, _scene: &mut Scene3d, _meshes: &mut Meshes) {}
     /// Optional panels drawn over the scene. `viewport` is the window size in pixels.
     fn ui(&mut self, _ui: &mut egui::Ui, _viewport: glam::Vec2) {}
 }
@@ -93,7 +93,7 @@ impl<G: Game> App<G> {
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         let background = wgpu::Color { r: 0.007, g: 0.008, b: 0.011, a: 1.0 };
         scene3d.clear();
-        self.game.render_3d(scene3d);
+        self.game.render_3d(scene3d, meshes);
         let has_3d = !scene3d.is_empty();
         if has_3d {
             let size = [gpu.config.width, gpu.config.height];

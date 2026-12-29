@@ -1,6 +1,6 @@
 # Cinder
 
-A small game engine in Rust, built step by step. Current state: Phase 4 done; Phase 5 started (3D meshes, perspective camera, lighting, glTF). The editor is still 2D only.
+A small game engine in Rust, built step by step. Current state: Phase 4 done; Phase 5 started (3D meshes, perspective camera, lighting, glTF). The editor has a 2D and a 3D mode.
 
 ## Requirements
 - Rust 1.95 or newer (`rustup update stable`)
@@ -31,3 +31,5 @@ Press Play, then use the arrow keys and Space to collect the four coins. On Linu
     cargo run -p sandbox --release --example three_d
 
 Arrows orbit, Q/E zoom, WASD moves the cube.
+
+In the editor, "Switch to 3D" lets you add cubes and glTF models. Left-drag moves along the ground, right-drag orbits, scroll zooms. Physics and scripts are 2D only.

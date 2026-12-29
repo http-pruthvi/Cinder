@@ -1,6 +1,7 @@
 //! Cinder editor: hierarchy, inspector, viewport and Play/Stop.
 
 mod gizmo;
+mod view3d;
 
 use std::path::Path;
 
@@ -8,7 +9,9 @@ use cinder::{
     egui, vec2, Assets, Audio, BodyKind, RigidBody, Runtime, Script, Camera2d, Game, Input, Name, Scene, Sprite, SpriteBatch, SpriteRender,
     TextureId, Transform, Vec2, Velocity,
 };
+use cinder::{Meshes, Scene3d};
 use gizmo::Handle;
+use view3d::View3d;
 
 const SCENE_FILE: &str = "scene.json";
 const BOUNDS: Vec2 = Vec2::new(400.0, 280.0);
@@ -31,6 +34,8 @@ struct Editor {
     /// PNG files found in the asset folder.
     textures: Vec<String>,
     reload_missing: bool,
+    mode_3d: bool,
+    view3d: View3d,
     white: Option<TextureId>,
     status: String,
     created: u32,
@@ -39,6 +44,10 @@ struct Editor {
 impl Editor {
     fn add_entity(&mut self) {
         self.created += 1;
+        if self.mode_3d {
+            self.selected = Some(self.view3d.add(&mut self.scene, "cube", self.created));
+            return;
+        }
         let entity = self.scene.spawn((
             Name(format!("Entity {}", self.created)),
             Transform { position: self.camera.position, size: Vec2::splat(64.0), rotation: 0.0 },
@@ -81,7 +90,10 @@ impl Editor {
             Ok(entries) => {
                 self.textures = entries
                     .filter_map(|e| e.ok()?.file_name().into_string().ok())
-                    .filter(|name| name.to_lowercase().ends_with(".png"))
+                    .filter(|name| {
+                        let name = name.to_lowercase();
+                        name.ends_with(".png") || name.ends_with(".gltf") || name.ends_with(".glb")
+                    })
                     .collect();
                 self.textures.sort();
             }
@@ -96,11 +108,24 @@ impl Editor {
                 self.scan_assets();
                 self.reload_missing = true;
             }
-            ui.label("Click a file to use it on the selected entity.");
+            ui.label(if self.mode_3d {
+                "Click a model to add it."
+            } else {
+                "Click a file to use it on the selected entity."
+            });
         });
         ui.horizontal_wrapped(|ui| {
             for name in &self.textures {
+                // Each mode lists only what it can use.
+                if name.to_lowercase().ends_with(".png") == self.mode_3d {
+                    continue;
+                }
                 if !ui.button(name).clicked() {
+                    continue;
+                }
+                if self.mode_3d {
+                    self.created += 1;
+                    self.selected = Some(self.view3d.add(&mut self.scene, name, self.created));
                     continue;
                 }
                 let Some(entity) = self.selected else {
@@ -116,6 +141,13 @@ impl Editor {
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            let label = if self.mode_3d { "Switch to 2D" } else { "Switch to 3D" };
+            if ui.button(label).clicked() {
+                self.mode_3d = !self.mode_3d;
+                self.selected = None;
+                self.drag = None;
+                self.handle = None;
+            }
             if self.snapshot.is_some() {
                 if ui.button("Stop").clicked() {
                     self.stop();
@@ -168,6 +200,10 @@ impl Editor {
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| {
             for &entity in self.scene.entities() {
+                let is_3d = self.scene.world.get::<&cinder::Transform3d>(entity).is_ok();
+                if is_3d != self.mode_3d {
+                    continue;
+                }
                 let name = self
                     .scene
                     .world
@@ -188,10 +224,14 @@ impl Editor {
             ui.label("Select an entity.");
             return;
         };
-        let world = &mut self.scene.world;
-        if let Ok(mut name) = world.get::<&mut Name>(entity) {
+        if let Ok(mut name) = self.scene.world.get::<&mut Name>(entity) {
             ui.text_edit_singleline(&mut name.0);
         }
+        if self.mode_3d {
+            view3d::inspector(ui, &mut self.scene, entity);
+            return;
+        }
+        let world = &mut self.scene.world;
         if let Ok(mut t) = world.get::<&mut Transform>(entity) {
             ui.separator();
             ui.label("Transform");
@@ -359,6 +399,9 @@ impl Game for Editor {
     }
 
     fn render(&mut self, batch: &mut SpriteBatch, assets: &mut Assets) {
+        if self.mode_3d {
+            return;
+        }
         batch.camera = self.camera;
         if std::mem::take(&mut self.reload_missing) {
             assets.retry_missing();
@@ -386,13 +429,24 @@ impl Game for Editor {
         gizmo::draw(batch, white, &t, self.camera.zoom);
     }
 
+    fn render_3d(&mut self, scene: &mut Scene3d, meshes: &mut Meshes) {
+        if self.mode_3d {
+            let dir = Path::new(ASSET_DIR);
+            self.view3d.render(&self.scene, self.selected, scene, meshes, dir);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, viewport: Vec2) {
         self.viewport_width = viewport.x;
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::left("hierarchy").default_size(180.0).show(ui, |ui| self.hierarchy(ui));
         egui::Panel::right("inspector").default_size(220.0).show(ui, |ui| self.inspector(ui));
         egui::Panel::bottom("assets").show(ui, |ui| self.asset_browser(ui));
-        self.viewport_mouse(ui, viewport);
+        if self.mode_3d {
+            self.view3d.mouse(ui, viewport, &mut self.scene, &mut self.selected);
+        } else {
+            self.viewport_mouse(ui, viewport);
+        }
     }
 }
 

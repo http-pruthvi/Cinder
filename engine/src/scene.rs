@@ -2,7 +2,7 @@
 
 use std::{fs, io, path::Path};
 
-use glam::Vec2;
+use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{Assets, Sprite, SpriteBatch};
@@ -45,6 +45,29 @@ pub struct RigidBody {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Script(pub String);
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Transform3d {
+    pub position: Vec3,
+    /// Degrees around X, Y and Z.
+    pub rotation: Vec3,
+    pub scale: Vec3,
+}
+
+impl Transform3d {
+    pub fn matrix(&self) -> Mat4 {
+        let r = self.rotation * std::f32::consts::PI / 180.0;
+        let turn = Quat::from_euler(EulerRot::YXZ, r.y, r.x, r.z);
+        Mat4::from_scale_rotation_translation(self.scale, turn, self.position)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mesh3d {
+    /// `"cube"` or a glTF file relative to the asset folder.
+    pub mesh: String,
+    pub color: [f32; 4],
+}
+
 /// One entity as written in a scene file.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 struct EntityData {
@@ -60,6 +83,10 @@ struct EntityData {
     body: Option<RigidBody>,
     #[serde(skip_serializing_if = "Option::is_none")]
     script: Option<Script>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transform3d: Option<Transform3d>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mesh: Option<Mesh3d>,
 }
 
 #[derive(Default)]
@@ -150,6 +177,8 @@ impl Scene {
                 velocity: e.get::<&Velocity>().map(|c| *c),
                 body: e.get::<&RigidBody>().map(|c| *c),
                 script: e.get::<&Script>().map(|c| (*c).clone()),
+                transform3d: e.get::<&Transform3d>().map(|c| *c),
+                mesh: e.get::<&Mesh3d>().map(|c| (*c).clone()),
             })
             .collect();
         serde_json::to_string_pretty(&entities)
@@ -177,6 +206,12 @@ impl Scene {
             if let Some(c) = data.script {
                 builder.add(c);
             }
+            if let Some(c) = data.transform3d {
+                builder.add(c);
+            }
+            if let Some(c) = data.mesh {
+                builder.add(c);
+            }
             scene.spawn(builder.build());
         }
         Ok(scene)
@@ -194,7 +229,7 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::vec2;
+    use glam::{vec2, vec3};
 
     #[test]
     fn saved_scene_reloads_identically() {
@@ -206,6 +241,8 @@ mod tests {
             Velocity(vec2(10.0, 0.0)),
             RigidBody { kind: BodyKind::Dynamic, restitution: 0.5 },
             Script("player.lua".into()),
+            Transform3d { position: Vec3::ONE, rotation: vec3(0.0, 45.0, 0.0), scale: Vec3::ONE },
+            Mesh3d { mesh: "cube".into(), color: [1.0; 4] },
         ));
         scene.spawn((Name("marker".into()),));
 

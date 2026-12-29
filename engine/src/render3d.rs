@@ -1,9 +1,11 @@
 //! Draws lit 3D meshes with a depth buffer. One draw call per object.
 
+use std::{collections::HashMap, path::Path};
+
 use bytemuck::{Pod, Zeroable};
 use glam::{
     camera::rh::{proj::directx::perspective, view::look_at_mat4},
-    Mat4, Vec3,
+    Mat4, Vec2, Vec3,
 };
 use wgpu::util::DeviceExt;
 
@@ -39,6 +41,14 @@ impl Camera3d {
         self.target + direction * self.distance
     }
 
+    /// The ray from the eye through a window position (pixels, +Y down).
+    pub fn ray(&self, screen: Vec2, viewport: Vec2) -> (Vec3, Vec3) {
+        let ndc = screen / viewport * Vec2::new(2.0, -2.0) + Vec2::new(-1.0, 1.0);
+        let inverse = self.view_projection(viewport.x / viewport.y).inverse();
+        let far = inverse.project_point3(ndc.extend(1.0));
+        (self.eye(), (far - self.eye()).normalize())
+    }
+
     pub fn view_projection(&self, aspect: f32) -> Mat4 {
         perspective(60f32.to_radians(), aspect, 0.1, 500.0) * look_at_mat4(self.eye(), self.target, Vec3::Y)
     }
@@ -72,7 +82,38 @@ impl Scene3d {
     }
 }
 
+/// Smallest box around a mesh, in its own space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bounds {
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+impl Bounds {
+    fn of(data: &MeshData) -> Self {
+        let empty = Self { min: Vec3::MAX, max: Vec3::MIN };
+        data.vertices.iter().fold(empty, |b, v| {
+            let p = Vec3::from(v.position);
+            Self { min: b.min.min(p), max: b.max.max(p) }
+        })
+    }
+
+    /// Distance along the ray to this box placed by `model`, if the ray hits it.
+    pub fn hit(&self, model: Mat4, origin: Vec3, direction: Vec3) -> Option<f32> {
+        // Test in the mesh's own space, where the box is axis aligned.
+        let inverse = model.inverse();
+        let origin = inverse.transform_point3(origin);
+        let step = inverse.transform_vector3(direction).recip();
+        let a = (self.min - origin) * step;
+        let b = (self.max - origin) * step;
+        let near = a.min(b).max_element().max(0.0);
+        let far = a.max(b).min_element();
+        (near <= far).then_some(near)
+    }
+}
+
 struct GpuMesh {
+    bounds: Bounds,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
@@ -82,11 +123,13 @@ struct GpuMesh {
 pub struct Meshes {
     device: wgpu::Device,
     meshes: Vec<GpuMesh>,
+    /// Meshes loaded by name; `None` marks one that failed.
+    by_name: HashMap<String, Option<MeshId>>,
 }
 
 impl Meshes {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
-        Self { device: device.clone(), meshes: Vec::new() }
+        Self { device: device.clone(), meshes: Vec::new(), by_name: HashMap::new() }
     }
 
     pub fn add(&mut self, data: &MeshData) -> MeshId {
@@ -94,11 +137,37 @@ impl Meshes {
             self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("mesh"), contents, usage })
         };
         self.meshes.push(GpuMesh {
+            bounds: Bounds::of(data),
             vertices: buffer(bytemuck::cast_slice(&data.vertices), wgpu::BufferUsages::VERTEX),
             indices: buffer(bytemuck::cast_slice(&data.indices), wgpu::BufferUsages::INDEX),
             count: data.indices.len() as u32,
         });
         MeshId(self.meshes.len() - 1)
+    }
+
+    /// `"cube"` or a glTF file in `asset_dir`, loaded once.
+    pub fn named(&mut self, name: &str, asset_dir: &Path) -> Option<MeshId> {
+        if let Some(&id) = self.by_name.get(name) {
+            return id;
+        }
+        let data = if name == "cube" {
+            Ok(MeshData::cube())
+        } else {
+            MeshData::load_gltf(asset_dir.join(name))
+        };
+        let id = match data {
+            Ok(data) => Some(self.add(&data)),
+            Err(error) => {
+                log::warn!("could not load {name}: {error}");
+                None
+            }
+        };
+        self.by_name.insert(name.to_owned(), id);
+        id
+    }
+
+    pub fn bounds(&self, id: MeshId) -> Bounds {
+        self.meshes[id.0].bounds
     }
 }
 
@@ -259,5 +328,22 @@ impl Renderer3d {
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..mesh.count, 0, index as u32..index as u32 + 1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ray_through_the_screen_centre_hits_the_target() {
+        let camera = Camera3d::default();
+        let viewport = Vec2::new(800.0, 600.0);
+        let (origin, direction) = camera.ray(viewport / 2.0, viewport);
+        let cube = Bounds::of(&MeshData::cube());
+        let distance = cube.hit(Mat4::IDENTITY, origin, direction).expect("missed");
+        assert!(distance > 6.0 && distance < camera.distance);
+        // A box far to the side is missed.
+        assert!(cube.hit(Mat4::from_translation(Vec3::X * 20.0), origin, direction).is_none());
     }
 }
