@@ -3,7 +3,10 @@
 mod gizmo;
 mod view3d;
 
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
 
 use cinder::{
     egui, vec2, Assets, Audio, BodyKind, RigidBody, Runtime, Script, Camera2d, Game, Input, Name, Scene, Sprite, SpriteBatch, SpriteRender,
@@ -15,7 +18,16 @@ use view3d::View3d;
 
 const SCENE_FILE: &str = "scene.json";
 const BOUNDS: Vec2 = Vec2::new(400.0, 280.0);
-const ASSET_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets");
+/// The `assets` folder next to the executable (a packaged build), or the source tree's.
+static ASSET_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
+    beside_exe("assets")
+        .filter(|path| path.is_dir())
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"))
+});
+
+fn beside_exe(name: &str) -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.join(name))
+}
 
 #[derive(Default)]
 struct Editor {
@@ -61,7 +73,7 @@ impl Editor {
             Ok(json) => {
                 self.snapshot = Some(json);
                 let mut errors = Vec::new();
-                self.runtime = Some(Runtime::new(&self.scene, Path::new(ASSET_DIR), &mut errors));
+                self.runtime = Some(Runtime::new(&self.scene, ASSET_DIR.as_path(), &mut errors));
                 self.status = errors.join("; ");
             }
             Err(error) => self.status = format!("Cannot play: {error}"),
@@ -86,7 +98,7 @@ impl Editor {
     }
 
     fn scan_assets(&mut self) {
-        match std::fs::read_dir(ASSET_DIR) {
+        match std::fs::read_dir(ASSET_DIR.as_path()) {
             Ok(entries) => {
                 self.textures = entries
                     .filter_map(|e| e.ok()?.file_name().into_string().ok())
@@ -367,10 +379,12 @@ impl Game for Editor {
             }
         }
         self.audio = Audio::new();
-        if let Some(path) = std::env::args().nth(1) {
+        // A packaged build opens its demo level when started without a scene.
+        let demo = || beside_exe("demo.json").filter(|path| path.is_file());
+        if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from).or_else(demo) {
             match Scene::load(&path) {
                 Ok(scene) => self.replace_scene(scene),
-                Err(error) => self.status = format!("Cannot open {path}: {error}"),
+                Err(error) => self.status = format!("Cannot open {}: {error}", path.display()),
             }
         }
     }
@@ -388,7 +402,7 @@ impl Game for Editor {
             for sound in runtime.take_sounds() {
                 let half = (self.viewport_width / 2.0).max(1.0);
                 let pan = (sound.x - self.camera.position.x) * self.camera.zoom / half;
-                if let Err(error) = self.audio.play(&Path::new(ASSET_DIR).join(&sound.file), pan) {
+                if let Err(error) = self.audio.play(&ASSET_DIR.as_path().join(&sound.file), pan) {
                     errors.push(error);
                 }
             }
@@ -406,7 +420,7 @@ impl Game for Editor {
         if std::mem::take(&mut self.reload_missing) {
             assets.retry_missing();
         }
-        let asset_dir = Path::new(ASSET_DIR);
+        let asset_dir = ASSET_DIR.as_path();
         self.scene.draw(batch, assets, asset_dir);
 
         // Outline around the selected entity.
@@ -431,7 +445,7 @@ impl Game for Editor {
 
     fn render_3d(&mut self, scene: &mut Scene3d, meshes: &mut Meshes) {
         if self.mode_3d {
-            let dir = Path::new(ASSET_DIR);
+            let dir = ASSET_DIR.as_path();
             self.view3d.render(&self.scene, self.selected, scene, meshes, dir);
         }
     }

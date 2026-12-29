@@ -26,7 +26,8 @@ impl View3d {
                 rotation: Vec3::ZERO,
                 scale: Vec3::ONE,
             },
-            Mesh3d { mesh: mesh.to_owned(), color: [0.9, 0.35, 0.05, 1.0] },
+            // White leaves a model's own materials unchanged.
+            Mesh3d { mesh: mesh.to_owned(), color: if mesh == "cube" { [0.9, 0.35, 0.05, 1.0] } else { [1.0; 4] } },
         ))
     }
 
