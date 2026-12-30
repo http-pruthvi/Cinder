@@ -2,6 +2,9 @@
 
 A small game engine in Rust, built step by step. It has a 2D renderer, rapier2d physics, Lua scripts, sound, and an editor with 2D and 3D modes.
 
+![2D editor with the demo level](docs/editor-2d.png)
+![3D mode with a textured crate, a cube and a pyramid](docs/editor-3d.png)
+
 ## Download (Windows)
 Open the latest successful run under the repository's **Actions** tab, download `cinder-windows` (GitHub sign-in needed), unzip it and start `cinder-editor.exe`. The demo level opens by itself: press Play, then collect the coins with the arrow keys and Space.
 
