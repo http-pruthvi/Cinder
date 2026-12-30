@@ -8,6 +8,11 @@ A small game engine in Rust, built step by step. It has a 2D renderer, rapier2d 
 ## Download (Windows)
 Open the latest successful run under the repository's **Actions** tab, download `cinder-windows` (GitHub sign-in needed), unzip it and start `cinder-editor.exe`. The demo level opens by itself: press Play, then collect the coins with the arrow keys and Space.
 
+## Make and share a game
+Build a 2D level in the editor, then press **Export game**. The `export` folder holds the game: zip it and send it. The receiver starts `game.exe`; no editor or install is needed. The camera follows the entity named `Player`, and Esc quits.
+
+Shortcuts: Ctrl+Z undo, Ctrl+Y redo, Ctrl+D duplicate, Delete removes.
+
 ## Limits
 Physics and scripts work in 2D only. glTF models show base colour and base colour texture only, and need normals.
 
