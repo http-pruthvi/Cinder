@@ -1,6 +1,8 @@
 //! Cinder editor: hierarchy, inspector, viewport and Play/Stop.
 
+mod export;
 mod gizmo;
+mod history;
 mod view3d;
 
 use std::{
@@ -14,6 +16,7 @@ use cinder::{
 };
 use cinder::{Meshes, Scene3d};
 use gizmo::Handle;
+use history::History;
 use view3d::View3d;
 
 const SCENE_FILE: &str = "scene.json";
@@ -51,6 +54,9 @@ struct Editor {
     white: Option<TextureId>,
     status: String,
     created: u32,
+    history: History,
+    /// Running as an exported game: no panels, playing from the start.
+    player: bool,
 }
 
 impl Editor {
@@ -87,6 +93,89 @@ impl Editor {
             Ok(scene) => self.replace_scene(scene),
             Err(error) => self.status = format!("Cannot restore: {error}"),
         }
+    }
+
+    fn duplicate(&mut self) {
+        let Some(copy) = self.selected.and_then(|e| self.scene.duplicate(e)) else { return };
+        if let Ok(mut t) = self.scene.world.get::<&mut Transform>(copy) {
+            t.position += vec2(24.0, -24.0);
+        }
+        if let Ok(mut t) = self.scene.world.get::<&mut cinder::Transform3d>(copy) {
+            t.position.x += 1.0;
+        }
+        self.selected = Some(copy);
+    }
+
+    fn delete(&mut self) {
+        if let Some(entity) = self.selected.take() {
+            self.scene.despawn(entity);
+        }
+    }
+
+    fn record(&mut self) {
+        if self.snapshot.is_none() && let Ok(json) = self.scene.to_json() {
+            self.history.record(json);
+        }
+    }
+
+    fn step_history(&mut self, redo: bool) {
+        if self.snapshot.is_some() {
+            return;
+        }
+        let json = if redo { self.history.redo() } else { self.history.undo() };
+        let Some(scene) = json.map(Scene::from_json) else { return };
+        match scene {
+            Ok(scene) => self.replace_scene(scene),
+            Err(error) => self.status = format!("Cannot undo: {error}"),
+        }
+    }
+
+    fn export(&mut self) {
+        let out = Path::new("export");
+        let result = self.scene.to_json().map_err(std::io::Error::from).and_then(|json| {
+            export::export(&std::env::current_exe()?, &json, ASSET_DIR.as_path(), out)
+        });
+        self.status = match result {
+            Ok(()) => {
+                let full = std::path::absolute(out).unwrap_or_else(|_| out.into());
+                format!("Game exported to {}", full.display())
+            }
+            Err(error) => format!("Export failed: {error}"),
+        };
+    }
+
+    fn shortcuts(&mut self, ui: &egui::Ui) {
+        if ui.ctx().egui_wants_keyboard_input() || self.snapshot.is_some() {
+            return;
+        }
+        use egui::{Key, Modifiers};
+        let pressed = |modifiers, key| ui.ctx().input_mut(|i| i.consume_key(modifiers, key));
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || pressed(Modifiers::COMMAND, Key::Y) {
+            self.step_history(true);
+        } else if pressed(Modifiers::COMMAND, Key::Z) {
+            self.step_history(false);
+        } else if pressed(Modifiers::COMMAND, Key::D) {
+            self.duplicate();
+        } else if pressed(Modifiers::NONE, Key::Delete) {
+            self.delete();
+        }
+    }
+
+    fn follow_player(&mut self) {
+        let player = self.scene.entities().iter().copied().find(|&e| {
+            self.scene.world.get::<&Name>(e).is_ok_and(|n| n.0 == "Player")
+        });
+        if let Some(t) = player.and_then(|e| self.scene.world.get::<&Transform>(e).ok()) {
+            self.camera.position = t.position;
+        }
+    }
+
+    fn coin_label(&mut self) -> Option<String> {
+        if !self.snapshot.as_ref().is_some_and(|start| start.contains("\"Coin")) {
+            return None;
+        }
+        let coins = self.scene.world.query_mut::<&Name>().into_iter().filter(|n| n.0.starts_with("Coin")).count();
+        Some(if coins == 0 { "All coins collected!".to_owned() } else { format!("Coins left: {coins}") })
     }
 
     /// Entity ids belong to one scene, so a new scene clears the selection.
@@ -178,21 +267,26 @@ impl Editor {
                     match Scene::load(SCENE_FILE) {
                         Ok(scene) => {
                             self.replace_scene(scene);
+                            self.record();
                             self.status = format!("Loaded {SCENE_FILE}");
                         }
                         Err(error) => self.status = format!("Load failed: {error}"),
                     }
                 }
             }
-            let coins = self
-                .scene
-                .world
-                .query_mut::<&Name>()
-                .into_iter()
-                .filter(|name| name.0.starts_with("Coin"))
-                .count();
-            if self.snapshot.as_ref().is_some_and(|start| start.contains("\"Coin")) {
-                ui.label(if coins == 0 { "All coins collected!".to_owned() } else { format!("Coins left: {coins}") });
+            if self.snapshot.is_none() {
+                if ui.button("Undo").clicked() {
+                    self.step_history(false);
+                }
+                if ui.button("Redo").clicked() {
+                    self.step_history(true);
+                }
+                if ui.button("Export game").clicked() {
+                    self.export();
+                }
+            }
+            if let Some(coins) = self.coin_label() {
+                ui.label(coins);
             }
             ui.label(&self.status);
         });
@@ -204,10 +298,12 @@ impl Editor {
             if ui.button("Add").clicked() {
                 self.add_entity();
             }
-            if ui.button("Delete").clicked()
-                && let Some(entity) = self.selected.take() {
-                    self.scene.despawn(entity);
-                }
+            if ui.button("Duplicate").clicked() {
+                self.duplicate();
+            }
+            if ui.button("Delete").clicked() {
+                self.delete();
+            }
         });
         ui.separator();
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -379,6 +475,18 @@ impl Game for Editor {
             }
         }
         self.audio = Audio::new();
+        let game = beside_exe(export::GAME_FILE).filter(|path| path.is_file());
+        if let Some(path) = game {
+            self.player = true;
+            match Scene::load(&path) {
+                Ok(scene) => {
+                    self.replace_scene(scene);
+                    self.play();
+                }
+                Err(error) => self.status = format!("Cannot open the game: {error}"),
+            }
+            return;
+        }
         // A packaged build opens its demo level when started without a scene.
         let demo = || beside_exe("demo.json").filter(|path| path.is_file());
         if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from).or_else(demo) {
@@ -387,11 +495,14 @@ impl Game for Editor {
                 Err(error) => self.status = format!("Cannot open {}: {error}", path.display()),
             }
         }
+        if let Ok(json) = self.scene.to_json() {
+            self.history.reset(json);
+        }
     }
 
     /// Esc must not throw away unsaved work.
     fn quit_on_escape(&self) -> bool {
-        false
+        self.player
     }
 
     fn update(&mut self, dt: f32, input: &Input) {
@@ -409,6 +520,9 @@ impl Game for Editor {
             if !errors.is_empty() {
                 self.status = errors.join("; ");
             }
+        }
+        if self.player {
+            self.follow_player();
         }
     }
 
@@ -452,6 +566,12 @@ impl Game for Editor {
 
     fn ui(&mut self, ui: &mut egui::Ui, viewport: Vec2) {
         self.viewport_width = viewport.x;
+        if self.player {
+            let text = [self.coin_label().unwrap_or_default(), self.status.clone()].join("  ");
+            egui::Area::new(egui::Id::unique("hud")).fixed_pos([12.0, 12.0]).show(ui.ctx(), |ui| ui.heading(text));
+            return;
+        }
+        self.shortcuts(ui);
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::left("hierarchy").default_size(180.0).show(ui, |ui| self.hierarchy(ui));
         egui::Panel::right("inspector").default_size(220.0).show(ui, |ui| self.inspector(ui));
@@ -461,10 +581,17 @@ impl Game for Editor {
         } else {
             self.viewport_mouse(ui, viewport);
         }
+        let edited = ui.input(|i| {
+            i.pointer.any_released() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. }))
+        });
+        if edited && !ui.ctx().egui_wants_keyboard_input() {
+            self.record();
+        }
     }
 }
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,wgpu=warn,naga=warn")).init();
-    cinder::run("Cinder Editor", Editor::default()).expect("event loop failed");
+    let exported = beside_exe(export::GAME_FILE).is_some_and(|path| path.is_file());
+    cinder::run(if exported { "Game" } else { "Cinder Editor" }, Editor::default()).expect("event loop failed");
 }

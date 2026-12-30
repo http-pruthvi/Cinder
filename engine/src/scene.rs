@@ -69,7 +69,7 @@ pub struct Mesh3d {
 }
 
 /// One entity as written in a scene file.
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct EntityData {
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<Name>,
@@ -87,6 +87,50 @@ struct EntityData {
     transform3d: Option<Transform3d>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mesh: Option<Mesh3d>,
+}
+
+impl EntityData {
+    fn read(e: hecs::EntityRef<'_>) -> Self {
+        Self {
+            name: e.get::<&Name>().map(|c| (*c).clone()),
+            transform: e.get::<&Transform>().map(|c| *c),
+            sprite: e.get::<&SpriteRender>().map(|c| (*c).clone()),
+            velocity: e.get::<&Velocity>().map(|c| *c),
+            body: e.get::<&RigidBody>().map(|c| *c),
+            script: e.get::<&Script>().map(|c| (*c).clone()),
+            transform3d: e.get::<&Transform3d>().map(|c| *c),
+            mesh: e.get::<&Mesh3d>().map(|c| (*c).clone()),
+        }
+    }
+
+    fn components(self) -> hecs::EntityBuilder {
+        let mut builder = hecs::EntityBuilder::new();
+        if let Some(c) = self.name {
+            builder.add(c);
+        }
+        if let Some(c) = self.transform {
+            builder.add(c);
+        }
+        if let Some(c) = self.sprite {
+            builder.add(c);
+        }
+        if let Some(c) = self.velocity {
+            builder.add(c);
+        }
+        if let Some(c) = self.body {
+            builder.add(c);
+        }
+        if let Some(c) = self.script {
+            builder.add(c);
+        }
+        if let Some(c) = self.transform3d {
+            builder.add(c);
+        }
+        if let Some(c) = self.mesh {
+            builder.add(c);
+        }
+        builder
+    }
 }
 
 #[derive(Default)]
@@ -107,6 +151,12 @@ impl Scene {
         if self.world.despawn(entity).is_ok() {
             self.order.retain(|&e| e != entity);
         }
+    }
+
+    /// Spawns a copy of `entity` with all its saved components.
+    pub fn duplicate(&mut self, entity: hecs::Entity) -> Option<hecs::Entity> {
+        let data = EntityData::read(self.world.entity(entity).ok()?);
+        Some(self.spawn(data.components().build()))
     }
 
     pub fn len(&self) -> usize {
@@ -170,16 +220,7 @@ impl Scene {
             .order
             .iter()
             .filter_map(|&e| self.world.entity(e).ok())
-            .map(|e| EntityData {
-                name: e.get::<&Name>().map(|c| (*c).clone()),
-                transform: e.get::<&Transform>().map(|c| *c),
-                sprite: e.get::<&SpriteRender>().map(|c| (*c).clone()),
-                velocity: e.get::<&Velocity>().map(|c| *c),
-                body: e.get::<&RigidBody>().map(|c| *c),
-                script: e.get::<&Script>().map(|c| (*c).clone()),
-                transform3d: e.get::<&Transform3d>().map(|c| *c),
-                mesh: e.get::<&Mesh3d>().map(|c| (*c).clone()),
-            })
+            .map(EntityData::read)
             .collect();
         serde_json::to_string_pretty(&entities)
     }
@@ -187,32 +228,7 @@ impl Scene {
     pub fn from_json(json: &str) -> serde_json::Result<Self> {
         let mut scene = Self::default();
         for data in serde_json::from_str::<Vec<EntityData>>(json)? {
-            let mut builder = hecs::EntityBuilder::new();
-            if let Some(c) = data.name {
-                builder.add(c);
-            }
-            if let Some(c) = data.transform {
-                builder.add(c);
-            }
-            if let Some(c) = data.sprite {
-                builder.add(c);
-            }
-            if let Some(c) = data.velocity {
-                builder.add(c);
-            }
-            if let Some(c) = data.body {
-                builder.add(c);
-            }
-            if let Some(c) = data.script {
-                builder.add(c);
-            }
-            if let Some(c) = data.transform3d {
-                builder.add(c);
-            }
-            if let Some(c) = data.mesh {
-                builder.add(c);
-            }
-            scene.spawn(builder.build());
+            scene.spawn(data.components().build());
         }
         Ok(scene)
     }
@@ -250,6 +266,17 @@ mod tests {
         let loaded = Scene::from_json(&json).unwrap();
         assert_eq!(loaded.len(), 2);
         assert_eq!(loaded.to_json().unwrap(), json);
+    }
+
+    #[test]
+    fn a_duplicate_has_the_same_components() {
+        let mut scene = Scene::default();
+        let first = scene.spawn((Name("Coin".into()), Velocity(Vec2::ONE)));
+        let copy = scene.duplicate(first).unwrap();
+        assert_ne!(first, copy);
+        assert_eq!(scene.len(), 2);
+        assert_eq!(*scene.world.get::<&Name>(copy).unwrap(), Name("Coin".into()));
+        assert_eq!(*scene.world.get::<&Velocity>(copy).unwrap(), Velocity(Vec2::ONE));
     }
 
     #[test]
