@@ -1,6 +1,6 @@
-//! Draws lit 3D meshes with a depth buffer. One draw call per object.
+//! Draws lit 3D meshes with a depth buffer. Objects that share a mesh are drawn instanced.
 
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, ops::Range, path::Path};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{
@@ -100,6 +100,10 @@ impl Bounds {
 
     /// Distance along the ray to this box placed by `model`, if the ray hits it.
     pub fn hit(&self, model: Mat4, origin: Vec3, direction: Vec3) -> Option<f32> {
+        // A zero scale has no inverse.
+        if model.determinant() == 0.0 {
+            return None;
+        }
         // Test in the mesh's own space, where the box is axis aligned.
         let inverse = model.inverse();
         let origin = inverse.transform_point3(origin);
@@ -385,7 +389,7 @@ impl Renderer3d {
             self.capacity = scene.objects.len().next_power_of_two();
             self.instances = Self::instance_buffer(device, self.capacity);
         }
-        let data: Vec<Instance> = scene.objects.iter().map(|(_, i)| *i).collect();
+        let (data, batches) = batch(&scene.objects);
         queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(&data));
         let Some((depth, _)) = &self.depth else { return };
 
@@ -406,21 +410,55 @@ impl Renderer3d {
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &self.camera_group, &[]);
         pass.set_vertex_buffer(1, self.instances.slice(..));
-        for (index, (mesh, _)) in scene.objects.iter().enumerate() {
+        for (mesh, instances) in batches {
             let mesh = &meshes.meshes[mesh.0];
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
             for (indices, texture) in &mesh.parts {
                 pass.set_bind_group(1, texture, &[]);
-                pass.draw_indexed(indices.clone(), 0, index as u32..index as u32 + 1);
+                pass.draw_indexed(indices.clone(), 0, instances.clone());
             }
         }
     }
 }
 
+/// Puts instances of the same mesh next to each other and returns each mesh's run.
+/// Everything is opaque and depth tested, so the drawing order does not matter.
+fn batch(objects: &[(MeshId, Instance)]) -> (Vec<Instance>, Vec<(MeshId, Range<u32>)>) {
+    let mut order: Vec<usize> = (0..objects.len()).collect();
+    order.sort_by_key(|&i| objects[i].0 .0);
+    let mut batches: Vec<(MeshId, Range<u32>)> = Vec::new();
+    let mut data = Vec::with_capacity(objects.len());
+    for i in order {
+        let (mesh, instance) = objects[i];
+        let next = data.len() as u32 + 1;
+        match batches.last_mut() {
+            Some((last, range)) if *last == mesh => range.end = next,
+            _ => batches.push((mesh, next - 1..next)),
+        }
+        data.push(instance);
+    }
+    (data, batches)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn objects_sharing_a_mesh_form_one_batch() {
+        let object = |mesh, red| (MeshId(mesh), Instance { model: [0.0; 16], color: [red, 0.0, 0.0, 1.0] });
+        let (data, batches) = batch(&[object(1, 0.1), object(0, 0.2), object(1, 0.3)]);
+        assert_eq!(batches, [(MeshId(0), 0..1), (MeshId(1), 1..3)]);
+        assert_eq!(data.iter().map(|i| i.color[0]).collect::<Vec<_>>(), [0.2, 0.1, 0.3]);
+    }
+
+    #[test]
+    fn a_flattened_object_cannot_be_picked() {
+        let cube = Bounds::of(&MeshData::cube());
+        let flat = Mat4::from_scale(Vec3::new(1.0, 0.0, 1.0));
+        assert!(cube.hit(flat, Vec3::Y * 5.0, Vec3::NEG_Y).is_none());
+    }
 
     #[test]
     fn a_ray_through_the_screen_centre_hits_the_target() {

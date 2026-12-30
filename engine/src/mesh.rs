@@ -110,6 +110,12 @@ impl MeshData {
                 Some(indices) => self.indices.extend(indices.into_u32().map(|i| start + i)),
                 None => self.indices.extend(start..self.vertices.len() as u32),
             }
+            // A mirrored node turns triangles inside out; restore anticlockwise order.
+            if world.determinant() < 0.0 {
+                for triangle in self.indices[first_index as usize..].as_chunks_mut::<3>().0 {
+                    triangle.swap(1, 2);
+                }
+            }
             self.parts.push(MeshPart { indices: first_index..self.indices.len() as u32, image });
         }
         for child in node.children() {
@@ -147,6 +153,28 @@ mod tests {
         let image = &mesh.images[0];
         assert_eq!(image.rgba.len(), (image.width * image.height * 4) as usize);
         assert!(mesh.vertices.iter().any(|v| v.uv == [1.0, 1.0]));
+    }
+
+    #[test]
+    fn a_mirrored_gltf_node_still_faces_outwards() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../editor/assets/crate.gltf");
+        let source = std::fs::read_to_string(path).unwrap();
+        // The same crate with x flipped, and without the texture so it can live elsewhere.
+        let mirrored = source
+            .replace("\"translation\"", "\"scale\": [-1, 1, 1], \"translation\"")
+            .replace("\"baseColorTexture\": {\"index\": 0}", "")
+            .replace("\"textures\": [{\"source\": 0}], \"images\": [{\"uri\": \"crate.png\"}], ", "");
+        assert!(mirrored.contains("\"scale\"") && !mirrored.contains("crate.png"));
+        let file = std::env::temp_dir().join(format!("cinder-mirrored-{}.gltf", std::process::id()));
+        std::fs::write(&file, mirrored).unwrap();
+        let mesh = MeshData::load_gltf(&file);
+        std::fs::remove_file(&file).unwrap();
+        let mesh = mesh.unwrap();
+        for tri in mesh.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|i| Vec3::from(mesh.vertices[tri[i] as usize].position));
+            let normal = Vec3::from(mesh.vertices[tri[0] as usize].normal);
+            assert!((b - a).cross(c - a).normalize().dot(normal) > 0.99);
+        }
     }
 
     #[test]
