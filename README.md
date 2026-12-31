@@ -14,6 +14,9 @@ Save each level under its own file name; Save and Load use the asset folder. Tic
 ## Animation
 Put the frames side by side in one PNG, use it as the sprite's texture, tick **Animation** and set the frame count and speed. It plays during Play and in exported games.
 
+## Text and score
+**Add text** places text in the level; tick **Fixed on screen** for a HUD. `{score}` shows the coins collected across levels and `{coins}` the coins left.
+
 ## Make and share a game
 Build a 2D level in the editor, then press **Export game**. The `export` folder holds the game: zip it and send it. The receiver starts `game.exe`; no editor or install is needed. The camera follows the entity named `Player`, and Esc quits.
 

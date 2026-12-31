@@ -239,5 +239,24 @@
       ]
     },
     "goal": "level2.json"
+  },
+  {
+    "name": "Score text",
+    "transform": {
+      "position": [
+        -200.0,
+        290.0
+      ],
+      "size": [
+        260.0,
+        40.0
+      ],
+      "rotation": 0.0
+    },
+    "label": {
+      "text": "Score: {score}   Coins left: {coins}",
+      "size": 26.0,
+      "screen": true
+    }
   }
 ]

@@ -12,7 +12,7 @@ use std::{
 
 use cinder::{
     egui, vec2, Assets, Audio, BodyKind, RigidBody, Runtime, Script, Camera2d, Game, Input, Name, Scene, Sprite, SpriteBatch, SpriteRender,
-    Animation, Goal, KeyCode, TextureId, Transform, Vec2, Velocity,
+    Animation, Goal, KeyCode, Label, TextureId, Transform, Vec2, Velocity,
 };
 use cinder::{Meshes, Scene3d};
 use gizmo::Handle;
@@ -62,6 +62,9 @@ struct Editor {
     level_start: String,
     /// Seconds played, which drives sprite animation.
     clock: f32,
+    /// Coins the level began with, and the score brought from earlier levels.
+    level_coins: usize,
+    banked: usize,
 }
 
 impl Editor {
@@ -83,6 +86,8 @@ impl Editor {
         match self.scene.to_json() {
             Ok(json) => {
                 self.level_start = json.clone();
+                self.level_coins = self.scene.count_named("Coin");
+                self.banked = 0;
                 self.snapshot = Some(json);
                 let mut errors = Vec::new();
                 self.runtime = Some(Runtime::new(&self.scene, ASSET_DIR.as_path(), &mut errors));
@@ -184,11 +189,54 @@ impl Editor {
         Some(if coins == 0 { "All coins collected!".to_owned() } else { format!("Coins left: {coins}") })
     }
 
+    fn score(&self) -> usize {
+        if self.snapshot.is_none() {
+            return 0;
+        }
+        self.banked + self.level_coins.saturating_sub(self.scene.count_named("Coin"))
+    }
+
+    fn draw_labels(&self, ui: &egui::Ui, viewport: Vec2) {
+        let scale = ui.ctx().pixels_per_point();
+        let score = self.score().to_string();
+        let coins = self.scene.count_named("Coin").to_string();
+        for &entity in self.scene.entities() {
+            let (Ok(label), Ok(t)) =
+                (self.scene.world.get::<&Label>(entity), self.scene.world.get::<&Transform>(entity))
+            else {
+                continue;
+            };
+            let (at, size) = if label.screen {
+                (viewport / 2.0 + vec2(t.position.x, -t.position.y) * scale, label.size)
+            } else {
+                (self.camera.world_to_screen(t.position, viewport), label.size * self.camera.zoom)
+            };
+            ui.painter().text(
+                egui::pos2(at.x / scale, at.y / scale),
+                egui::Align2::CENTER_CENTER,
+                label.text.replace("{score}", &score).replace("{coins}", &coins),
+                egui::FontId::proportional(size.clamp(1.0, 200.0)),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+
+    fn add_label(&mut self) {
+        self.created += 1;
+        let entity = self.scene.spawn((
+            Name(format!("Text {}", self.created)),
+            Transform { position: self.camera.position, size: vec2(200.0, 40.0), rotation: 0.0 },
+            Label { text: "Score: {score}".into(), size: 28.0, screen: false },
+        ));
+        self.selected = Some(entity);
+    }
+
     fn start_level(&mut self, json: &str) {
         match Scene::from_json(json) {
             Ok(scene) => {
                 self.replace_scene(scene);
                 self.level_start = json.to_owned();
+                self.level_coins = self.scene.count_named("Coin");
                 let mut errors = Vec::new();
                 self.runtime = Some(Runtime::new(&self.scene, ASSET_DIR.as_path(), &mut errors));
                 self.status = errors.join("; ");
@@ -208,7 +256,10 @@ impl Editor {
             return;
         }
         match std::fs::read_to_string(ASSET_DIR.join(next)) {
-            Ok(json) => self.start_level(&json),
+            Ok(json) => {
+                self.banked = self.score();
+                self.start_level(&json);
+            }
             Err(error) => self.status = format!("Cannot open {next}: {error}"),
         }
     }
@@ -335,6 +386,9 @@ impl Editor {
             if ui.button("Add").clicked() {
                 self.add_entity();
             }
+            if !self.mode_3d && ui.button("Add text").clicked() {
+                self.add_label();
+            }
             if ui.button("Duplicate").clicked() {
                 self.duplicate();
             }
@@ -392,6 +446,14 @@ impl Editor {
             ui.label("Sprite");
             ui.text_edit_singleline(&mut sprite.texture);
             ui.color_edit_button_rgba_unmultiplied(&mut sprite.color);
+        }
+
+        if let Ok(mut label) = world.get::<&mut Label>(entity) {
+            ui.separator();
+            ui.label("Text");
+            ui.text_edit_singleline(&mut label.text);
+            row(ui, "Size", &mut label.size, 0.5);
+            ui.checkbox(&mut label.screen, "Fixed on screen");
         }
 
         ui.separator();
@@ -649,11 +711,19 @@ impl Game for Editor {
     fn ui(&mut self, ui: &mut egui::Ui, viewport: Vec2) {
         self.viewport_width = viewport.x;
         if self.player {
-            let text = [self.coin_label().unwrap_or_default(), self.status.clone()].join("  ");
+            self.draw_labels(ui, viewport);
+            // A level with its own text does not need the built-in counter.
+            let own_text = self.scene.world.query_mut::<&Label>().into_iter().next().is_some();
+            let coins = if own_text { None } else { self.coin_label() };
+            let text = [coins.unwrap_or_default(), self.status.clone()].join("  ");
             egui::Area::new(egui::Id::unique("hud")).fixed_pos([12.0, 12.0]).show(ui.ctx(), |ui| ui.heading(text));
             return;
         }
         self.shortcuts(ui);
+        if !self.mode_3d {
+            // Drawn first, so the panels cover any text behind them.
+            self.draw_labels(ui, viewport);
+        }
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::left("hierarchy").default_size(180.0).show(ui, |ui| self.hierarchy(ui));
         egui::Panel::right("inspector").default_size(220.0).show(ui, |ui| self.inspector(ui));
