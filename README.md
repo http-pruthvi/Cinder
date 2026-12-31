@@ -8,6 +8,9 @@ A small game engine in Rust, built step by step. It has a 2D renderer, rapier2d 
 ## Download (Windows)
 Open the latest successful run under the repository's **Actions** tab, download `cinder-windows` (GitHub sign-in needed), unzip it and start `cinder-editor.exe`. The demo level opens by itself: press Play, then collect the coins with the arrow keys and Space.
 
+## Levels
+Save each level under its own file name; Save and Load use the asset folder. Tick **Level goal** on an object and enter the next level's file name. The goal works after every object named `Coin…` is collected and the `Player` touches it. Press R during Play to restart the level.
+
 ## Make and share a game
 Build a 2D level in the editor, then press **Export game**. The `export` folder holds the game: zip it and send it. The receiver starts `game.exe`; no editor or install is needed. The camera follows the entity named `Player`, and Esc quits.
 

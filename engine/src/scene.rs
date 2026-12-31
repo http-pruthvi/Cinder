@@ -45,6 +45,11 @@ pub struct RigidBody {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Script(pub String);
 
+/// Touching this with the `Player`, after every `Coin` is collected, ends the level.
+/// Holds the next scene's path relative to the asset folder; empty means the game is won.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Goal(pub String);
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Transform3d {
     pub position: Vec3,
@@ -86,6 +91,8 @@ struct EntityData {
     #[serde(skip_serializing_if = "Option::is_none")]
     transform3d: Option<Transform3d>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    goal: Option<Goal>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     mesh: Option<Mesh3d>,
 }
 
@@ -100,6 +107,7 @@ impl EntityData {
             script: e.get::<&Script>().map(|c| (*c).clone()),
             transform3d: e.get::<&Transform3d>().map(|c| *c),
             mesh: e.get::<&Mesh3d>().map(|c| (*c).clone()),
+            goal: e.get::<&Goal>().map(|c| (*c).clone()),
         }
     }
 
@@ -124,6 +132,9 @@ impl EntityData {
             builder.add(c);
         }
         if let Some(c) = self.transform3d {
+            builder.add(c);
+        }
+        if let Some(c) = self.goal {
             builder.add(c);
         }
         if let Some(c) = self.mesh {

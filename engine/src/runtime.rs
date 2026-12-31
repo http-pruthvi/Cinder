@@ -7,7 +7,7 @@ use rapier2d::prelude::{
     ColliderBuilder, PhysicsWorld, RigidBodyBuilder, RigidBodyHandle, Rotation, Vector,
 };
 
-use crate::{hecs::Entity, BodyKind, Input, KeyCode, Name, RigidBody, Scene, Script, Transform, Vec2};
+use crate::{hecs::Entity, BodyKind, Goal, Input, KeyCode, Name, RigidBody, Scene, Script, Transform, Vec2};
 
 /// Rapier works in metres; this many world pixels make one metre.
 const PIXELS_PER_METRE: f32 = 50.0;
@@ -42,6 +42,8 @@ struct Requests {
 
 pub struct Runtime {
     sounds: Vec<SoundRequest>,
+    reached: Option<String>,
+    finished: bool,
     physics: PhysicsWorld,
     bodies: HashMap<Entity, RigidBodyHandle>,
     lua: Lua,
@@ -81,7 +83,7 @@ impl Runtime {
                 }
             }
         }
-        Self { sounds: Vec::new(), physics, bodies, lua, scripts, pending: 0.0 }
+        Self { sounds: Vec::new(), reached: None, finished: false, physics, bodies, lua, scripts, pending: 0.0 }
     }
 
     /// Advances the game. A script that fails is reported once and then stopped.
@@ -96,6 +98,40 @@ impl Runtime {
     /// Sounds requested since the last call.
     pub fn take_sounds(&mut self) -> Vec<SoundRequest> {
         std::mem::take(&mut self.sounds)
+    }
+
+    /// The `Goal` value, once, when the level has just been completed.
+    pub fn take_goal(&mut self) -> Option<String> {
+        self.reached.take()
+    }
+
+    fn check_goal(&mut self, scene: &Scene) {
+        if self.finished {
+            return;
+        }
+        let mut player = None;
+        let mut goals = Vec::new();
+        for &entity in scene.entities() {
+            if let Ok(name) = scene.world.get::<&Name>(entity) {
+                if name.0.starts_with("Coin") {
+                    return;
+                }
+                if name.0 == "Player" {
+                    player = scene.world.get::<&Transform>(entity).ok().map(|t| *t);
+                }
+            }
+            if let (Ok(goal), Ok(t)) = (scene.world.get::<&Goal>(entity), scene.world.get::<&Transform>(entity)) {
+                goals.push((goal.0.clone(), *t));
+            }
+        }
+        let Some(a) = player else { return };
+        let touched = goals
+            .into_iter()
+            .find(|(_, b)| (a.position - b.position).abs().cmplt((a.size + b.size) / 2.0).all());
+        if let Some((next, _)) = touched {
+            self.reached = Some(next);
+            self.finished = true;
+        }
     }
 
     fn collect(&mut self, scene: &mut Scene, by: Entity, prefix: &str) -> usize {
@@ -167,6 +203,7 @@ impl Runtime {
                 t.rotation = body.rotation().angle();
             }
         }
+        self.check_goal(scene);
     }
 
     fn key_table(&self, input: &Input) -> mlua::Result<Table> {
@@ -258,6 +295,48 @@ fn run_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_second_level_can_be_finished() {
+        let assets = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../editor/assets"));
+        let finished = (0..40).any(|try_at| {
+            let jump_from = -170.0 + try_at as f32 * 3.0;
+            let mut scene = Scene::load(assets.join("level2.json")).unwrap();
+            let player = scene.entities().iter().copied()
+                .find(|&e| scene.world.get::<&Name>(e).is_ok_and(|n| n.0 == "Player"))
+                .unwrap();
+            scene.world.insert_one(player, Script("player.lua".into())).unwrap();
+            let mut errors = Vec::new();
+            let mut runtime = Runtime::new(&scene, assets, &mut errors);
+            (0..600).any(|_| {
+                let Vec2 { x, y } = scene.world.get::<&Transform>(player).unwrap().position;
+                let mut input = Input::default();
+                let hover = y > -170.0 && (95.0..130.0).contains(&x);
+                input.set(KeyCode::ArrowRight, !hover);
+                input.set(KeyCode::Space, (jump_from..jump_from + 20.0).contains(&x));
+                runtime.update(&mut scene, STEP, &input, &mut errors);
+                runtime.take_goal().is_some()
+            })
+        });
+        assert!(finished);
+    }
+
+    #[test]
+    fn the_goal_opens_only_after_the_coins() {
+        let at = Transform { position: Vec2::ZERO, size: Vec2::splat(10.0), rotation: 0.0 };
+        let mut scene = Scene::default();
+        scene.spawn((Name("Player".into()), at));
+        scene.spawn((Goal("two.json".into()), at));
+        let coin = scene.spawn((Name("Coin 1".into()), at));
+        let mut runtime = Runtime::new(&scene, Path::new("."), &mut Vec::new());
+        runtime.check_goal(&scene);
+        assert_eq!(runtime.take_goal(), None);
+        scene.despawn(coin);
+        runtime.check_goal(&scene);
+        assert_eq!(runtime.take_goal(), Some("two.json".into()));
+        runtime.check_goal(&scene);
+        assert_eq!(runtime.take_goal(), None);
+    }
     use crate::vec2;
 
     fn body(kind: BodyKind) -> RigidBody {
