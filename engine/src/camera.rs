@@ -20,6 +20,12 @@ impl Camera2d {
         self.position + Vec2::new(offset.x, -offset.y) / self.zoom
     }
 
+    /// The inverse of `screen_to_world`.
+    pub fn world_to_screen(&self, world: Vec2, viewport: Vec2) -> Vec2 {
+        let offset = (world - self.position) * self.zoom;
+        viewport / 2.0 + Vec2::new(offset.x, -offset.y)
+    }
+
     /// Matrix that maps world space to clip space for a viewport of this size.
     pub fn view_projection(&self, viewport: Vec2) -> Mat4 {
         let half = viewport / (2.0 * self.zoom);
@@ -39,6 +45,15 @@ impl Camera2d {
 mod tests {
     use super::*;
     use glam::{vec2, vec3};
+
+    #[test]
+    fn world_to_screen_undoes_screen_to_world() {
+        let camera = Camera2d { position: vec2(100.0, 50.0), zoom: 2.0 };
+        let viewport = vec2(800.0, 600.0);
+        let screen = vec2(10.0, 20.0);
+        let back = camera.world_to_screen(camera.screen_to_world(screen, viewport), viewport);
+        assert!((back - screen).length() < 1e-4);
+    }
 
     #[test]
     fn camera_position_is_screen_centre_and_zoom_magnifies() {

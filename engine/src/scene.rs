@@ -41,6 +41,16 @@ impl Animation {
     }
 }
 
+/// Text drawn at the entity's position. `{score}` and `{coins}` are filled in by the game.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Label {
+    pub text: String,
+    /// Height of the letters in pixels.
+    pub size: f32,
+    /// Keep it still on screen: the position is then measured from the window's centre.
+    pub screen: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Velocity(pub Vec2);
 
@@ -112,6 +122,8 @@ struct EntityData {
     #[serde(skip_serializing_if = "Option::is_none")]
     animation: Option<Animation>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<Label>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     mesh: Option<Mesh3d>,
 }
 
@@ -128,6 +140,7 @@ impl EntityData {
             mesh: e.get::<&Mesh3d>().map(|c| (*c).clone()),
             goal: e.get::<&Goal>().map(|c| (*c).clone()),
             animation: e.get::<&Animation>().map(|c| *c),
+            label: e.get::<&Label>().map(|c| (*c).clone()),
         }
     }
 
@@ -155,6 +168,9 @@ impl EntityData {
             builder.add(c);
         }
         if let Some(c) = self.animation {
+            builder.add(c);
+        }
+        if let Some(c) = self.label {
             builder.add(c);
         }
         if let Some(c) = self.goal {
@@ -191,6 +207,14 @@ impl Scene {
     pub fn duplicate(&mut self, entity: hecs::Entity) -> Option<hecs::Entity> {
         let data = EntityData::read(self.world.entity(entity).ok()?);
         Some(self.spawn(data.components().build()))
+    }
+
+    /// How many entities have a name starting with `prefix`.
+    pub fn count_named(&self, prefix: &str) -> usize {
+        self.order
+            .iter()
+            .filter(|&&e| self.world.get::<&Name>(e).is_ok_and(|n| n.0.starts_with(prefix)))
+            .count()
     }
 
     pub fn len(&self) -> usize {
