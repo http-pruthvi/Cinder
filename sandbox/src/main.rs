@@ -84,7 +84,7 @@ impl Game for Sandbox {
     fn render(&mut self, batch: &mut SpriteBatch, assets: &mut Assets) {
         batch.camera = self.camera;
         let asset_dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"));
-        self.scene.draw(batch, assets, asset_dir);
+        self.scene.draw(batch, assets, asset_dir, 0.0);
     }
 }
 

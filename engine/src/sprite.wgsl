@@ -10,6 +10,7 @@ struct Instance {
     @location(1) size: vec2f,
     @location(2) rotation: f32,
     @location(3) color: vec4f,
+    @location(4) uv: vec4f,
 }
 
 struct Out {
@@ -32,7 +33,7 @@ fn vs(@builtin(vertex_index) index: u32, sprite: Instance) -> Out {
     let world = sprite.position + vec2f(c * local.x - s * local.y, s * local.x + c * local.y);
     return Out(
         camera.view_projection * vec4f(world, 0.0, 1.0),
-        vec2f(corner.x, 1.0 - corner.y),
+        sprite.uv.xy + vec2f(corner.x, 1.0 - corner.y) * sprite.uv.zw,
         sprite.color,
     );
 }
