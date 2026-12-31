@@ -24,6 +24,23 @@ pub struct SpriteRender {
     pub color: [f32; 4],
 }
 
+/// Plays the sprite's texture as a row of equally wide frames, left to right.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Animation {
+    pub frames: u32,
+    /// Frames per second.
+    pub fps: f32,
+}
+
+impl Animation {
+    pub fn uv(&self, time: f32) -> [f32; 4] {
+        let frames = self.frames.max(1);
+        let frame = (time * self.fps).max(0.0) as u32 % frames;
+        let width = 1.0 / frames as f32;
+        [frame as f32 * width, 0.0, width, 1.0]
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Velocity(pub Vec2);
 
@@ -93,6 +110,8 @@ struct EntityData {
     #[serde(skip_serializing_if = "Option::is_none")]
     goal: Option<Goal>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    animation: Option<Animation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     mesh: Option<Mesh3d>,
 }
 
@@ -108,6 +127,7 @@ impl EntityData {
             transform3d: e.get::<&Transform3d>().map(|c| *c),
             mesh: e.get::<&Mesh3d>().map(|c| (*c).clone()),
             goal: e.get::<&Goal>().map(|c| (*c).clone()),
+            animation: e.get::<&Animation>().map(|c| *c),
         }
     }
 
@@ -132,6 +152,9 @@ impl EntityData {
             builder.add(c);
         }
         if let Some(c) = self.transform3d {
+            builder.add(c);
+        }
+        if let Some(c) = self.animation {
             builder.add(c);
         }
         if let Some(c) = self.goal {
@@ -207,7 +230,7 @@ impl Scene {
         })
     }
 
-    pub fn draw(&self, batch: &mut SpriteBatch, assets: &mut Assets, asset_dir: &Path) {
+    pub fn draw(&self, batch: &mut SpriteBatch, assets: &mut Assets, asset_dir: &Path, time: f32) {
         for &entity in &self.order {
             let Ok(entity) = self.world.entity(entity) else { continue };
             let (Some(transform), Some(sprite)) =
@@ -222,6 +245,7 @@ impl Scene {
                 size: transform.size,
                 rotation: transform.rotation,
                 color: sprite.color,
+                uv: entity.get::<&Animation>().map_or([0.0, 0.0, 1.0, 1.0], |a| a.uv(time)),
             });
         }
     }
@@ -288,6 +312,15 @@ mod tests {
         assert_eq!(scene.len(), 2);
         assert_eq!(*scene.world.get::<&Name>(copy).unwrap(), Name("Coin".into()));
         assert_eq!(*scene.world.get::<&Velocity>(copy).unwrap(), Velocity(Vec2::ONE));
+    }
+
+    #[test]
+    fn animation_frames_wrap_around() {
+        let spin = Animation { frames: 4, fps: 8.0 };
+        assert_eq!(spin.uv(0.0), [0.0, 0.0, 0.25, 1.0]);
+        assert_eq!(spin.uv(0.25), [0.5, 0.0, 0.25, 1.0]);
+        assert_eq!(spin.uv(0.5), [0.0, 0.0, 0.25, 1.0]);
+        assert_eq!(Animation { frames: 0, fps: 8.0 }.uv(1.0), [0.0, 0.0, 1.0, 1.0]);
     }
 
     #[test]

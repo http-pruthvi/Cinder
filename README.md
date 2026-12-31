@@ -11,6 +11,9 @@ Open the latest successful run under the repository's **Actions** tab, download 
 ## Levels
 Save each level under its own file name; Save and Load use the asset folder. Tick **Level goal** on an object and enter the next level's file name. The goal works after every object named `Coin…` is collected and the `Player` touches it. Press R during Play to restart the level.
 
+## Animation
+Put the frames side by side in one PNG, use it as the sprite's texture, tick **Animation** and set the frame count and speed. It plays during Play and in exported games.
+
 ## Make and share a game
 Build a 2D level in the editor, then press **Export game**. The `export` folder holds the game: zip it and send it. The receiver starts `game.exe`; no editor or install is needed. The camera follows the entity named `Player`, and Esc quits.
 

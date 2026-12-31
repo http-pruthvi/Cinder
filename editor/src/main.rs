@@ -12,7 +12,7 @@ use std::{
 
 use cinder::{
     egui, vec2, Assets, Audio, BodyKind, RigidBody, Runtime, Script, Camera2d, Game, Input, Name, Scene, Sprite, SpriteBatch, SpriteRender,
-    Goal, KeyCode, TextureId, Transform, Vec2, Velocity,
+    Animation, Goal, KeyCode, TextureId, Transform, Vec2, Velocity,
 };
 use cinder::{Meshes, Scene3d};
 use gizmo::Handle;
@@ -60,6 +60,8 @@ struct Editor {
     file: String,
     /// The level being played, as it started.
     level_start: String,
+    /// Seconds played, which drives sprite animation.
+    clock: f32,
 }
 
 impl Editor {
@@ -393,6 +395,23 @@ impl Editor {
         }
 
         ui.separator();
+        let mut animated = world.get::<&Animation>(entity).is_ok();
+        if ui.checkbox(&mut animated, "Animation").changed() {
+            if animated {
+                let _ = world.insert_one(entity, Animation { frames: 4, fps: 8.0 });
+            } else {
+                let _ = world.remove_one::<Animation>(entity);
+            }
+        }
+        if let Ok(mut animation) = world.get::<&mut Animation>(entity) {
+            ui.horizontal(|ui| {
+                ui.label("Frames");
+                ui.add(egui::DragValue::new(&mut animation.frames).range(1..=64));
+            });
+            row(ui, "FPS", &mut animation.fps, 0.1);
+        }
+
+        ui.separator();
         let mut moving = world.get::<&Velocity>(entity).is_ok();
         if ui.checkbox(&mut moving, "Velocity").changed() {
             if moving {
@@ -562,6 +581,7 @@ impl Game for Editor {
 
     fn update(&mut self, dt: f32, input: &Input) {
         if let Some(runtime) = &mut self.runtime {
+            self.clock += dt;
             self.scene.move_bodies(dt, BOUNDS);
             let mut errors = Vec::new();
             runtime.update(&mut self.scene, dt, input, &mut errors);
@@ -596,7 +616,8 @@ impl Game for Editor {
             assets.retry_missing();
         }
         let asset_dir = ASSET_DIR.as_path();
-        self.scene.draw(batch, assets, asset_dir);
+        let time = if self.snapshot.is_some() { self.clock } else { 0.0 };
+        self.scene.draw(batch, assets, asset_dir, time);
 
         // Outline around the selected entity.
         let (Some(entity), Some(white)) = (self.selected, self.white) else { return };

@@ -18,11 +18,13 @@ pub struct Sprite {
     pub rotation: f32,
     /// Multiplied with the texture, linear RGBA.
     pub color: [f32; 4],
+    /// The part of the texture to show: x, y, width, height, each from 0 to 1.
+    pub uv: [f32; 4],
 }
 
 impl Sprite {
     pub fn new(texture: TextureId, position: Vec2, size: Vec2) -> Self {
-        Self { texture, position, size, rotation: 0.0, color: [1.0; 4] }
+        Self { texture, position, size, rotation: 0.0, color: [1.0; 4], uv: [0.0, 0.0, 1.0, 1.0] }
     }
 }
 
@@ -33,6 +35,7 @@ struct Instance {
     size: [f32; 2],
     rotation: f32,
     color: [f32; 4],
+    uv: [f32; 4],
 }
 
 /// Collects one frame's sprites. Draw order is the order of `draw` calls.
@@ -51,6 +54,7 @@ impl SpriteBatch {
             size: sprite.size.into(),
             rotation: sprite.rotation,
             color: sprite.color,
+            uv: sprite.uv,
         });
         match self.batches.last_mut() {
             Some((texture, range)) if *texture == sprite.texture => range.end += 1,
@@ -113,7 +117,7 @@ impl SpriteRenderer {
             immediate_size: 0,
         });
         let attributes =
-            wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32x4];
+            wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32x4, 4 => Float32x4];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sprite"),
             layout: Some(&layout),

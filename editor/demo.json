@@ -122,13 +122,17 @@
       "rotation": 0.0
     },
     "sprite": {
-      "texture": "ball.png",
+      "texture": "coin.png",
       "color": [
         1.0,
         0.75,
         0.05,
         1.0
       ]
+    },
+    "animation": {
+      "frames": 6,
+      "fps": 10.0
     }
   },
   {
@@ -145,13 +149,17 @@
       "rotation": 0.0
     },
     "sprite": {
-      "texture": "ball.png",
+      "texture": "coin.png",
       "color": [
         1.0,
         0.75,
         0.05,
         1.0
       ]
+    },
+    "animation": {
+      "frames": 6,
+      "fps": 10.0
     }
   },
   {
@@ -168,13 +176,17 @@
       "rotation": 0.0
     },
     "sprite": {
-      "texture": "ball.png",
+      "texture": "coin.png",
       "color": [
         1.0,
         0.75,
         0.05,
         1.0
       ]
+    },
+    "animation": {
+      "frames": 6,
+      "fps": 10.0
     }
   },
   {
@@ -191,13 +203,17 @@
       "rotation": 0.0
     },
     "sprite": {
-      "texture": "ball.png",
+      "texture": "coin.png",
       "color": [
         1.0,
         0.75,
         0.05,
         1.0
       ]
+    },
+    "animation": {
+      "frames": 6,
+      "fps": 10.0
     }
   },
   {
