@@ -12,14 +12,13 @@ use std::{
 
 use cinder::{
     egui, vec2, Assets, Audio, BodyKind, RigidBody, Runtime, Script, Camera2d, Game, Input, Name, Scene, Sprite, SpriteBatch, SpriteRender,
-    TextureId, Transform, Vec2, Velocity,
+    Goal, KeyCode, TextureId, Transform, Vec2, Velocity,
 };
 use cinder::{Meshes, Scene3d};
 use gizmo::Handle;
 use history::History;
 use view3d::View3d;
 
-const SCENE_FILE: &str = "scene.json";
 const BOUNDS: Vec2 = Vec2::new(400.0, 280.0);
 /// The `assets` folder next to the executable (a packaged build), or the source tree's.
 static ASSET_DIR: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -57,6 +56,10 @@ struct Editor {
     history: History,
     /// Running as an exported game: no panels, playing from the start.
     player: bool,
+    /// The scene file that Save and Load use, inside the asset folder.
+    file: String,
+    /// The level being played, as it started.
+    level_start: String,
 }
 
 impl Editor {
@@ -77,6 +80,7 @@ impl Editor {
     fn play(&mut self) {
         match self.scene.to_json() {
             Ok(json) => {
+                self.level_start = json.clone();
                 self.snapshot = Some(json);
                 let mut errors = Vec::new();
                 self.runtime = Some(Runtime::new(&self.scene, ASSET_DIR.as_path(), &mut errors));
@@ -171,11 +175,40 @@ impl Editor {
     }
 
     fn coin_label(&mut self) -> Option<String> {
-        if !self.snapshot.as_ref().is_some_and(|start| start.contains("\"Coin")) {
+        if self.snapshot.is_none() || !self.level_start.contains("\"Coin") {
             return None;
         }
         let coins = self.scene.world.query_mut::<&Name>().into_iter().filter(|n| n.0.starts_with("Coin")).count();
         Some(if coins == 0 { "All coins collected!".to_owned() } else { format!("Coins left: {coins}") })
+    }
+
+    fn start_level(&mut self, json: &str) {
+        match Scene::from_json(json) {
+            Ok(scene) => {
+                self.replace_scene(scene);
+                self.level_start = json.to_owned();
+                let mut errors = Vec::new();
+                self.runtime = Some(Runtime::new(&self.scene, ASSET_DIR.as_path(), &mut errors));
+                self.status = errors.join("; ");
+            }
+            Err(error) => self.status = format!("Cannot start the level: {error}"),
+        }
+    }
+
+    fn restart_level(&mut self) {
+        let json = self.level_start.clone();
+        self.start_level(&json);
+    }
+
+    fn reach_goal(&mut self, next: &str) {
+        if next.is_empty() {
+            self.status = "You win! Press R to play the last level again.".to_owned();
+            return;
+        }
+        match std::fs::read_to_string(ASSET_DIR.join(next)) {
+            Ok(json) => self.start_level(&json),
+            Err(error) => self.status = format!("Cannot open {next}: {error}"),
+        }
     }
 
     /// Entity ids belong to one scene, so a new scene clears the selection.
@@ -257,18 +290,20 @@ impl Editor {
                 if ui.button("Play").clicked() {
                     self.play();
                 }
+                ui.add(egui::TextEdit::singleline(&mut self.file).desired_width(110.0));
+                let path = ASSET_DIR.join(&self.file);
                 if ui.button("Save").clicked() {
-                    self.status = match self.scene.save(SCENE_FILE) {
-                        Ok(()) => format!("Saved {SCENE_FILE}"),
+                    self.status = match self.scene.save(&path) {
+                        Ok(()) => format!("Saved {}", path.display()),
                         Err(error) => format!("Save failed: {error}"),
                     };
                 }
                 if ui.button("Load").clicked() {
-                    match Scene::load(SCENE_FILE) {
+                    match Scene::load(&path) {
                         Ok(scene) => {
                             self.replace_scene(scene);
                             self.record();
-                            self.status = format!("Loaded {SCENE_FILE}");
+                            self.status = format!("Loaded {}", path.display());
                         }
                         Err(error) => self.status = format!("Load failed: {error}"),
                     }
@@ -390,6 +425,20 @@ impl Editor {
         }
 
         ui.separator();
+        let mut goal = world.get::<&Goal>(entity).is_ok();
+        if ui.checkbox(&mut goal, "Level goal").changed() {
+            if goal {
+                let _ = world.insert_one(entity, Goal(String::new()));
+            } else {
+                let _ = world.remove_one::<Goal>(entity);
+            }
+        }
+        if let Ok(mut goal) = world.get::<&mut Goal>(entity) {
+            ui.label("Next level file (empty: win)");
+            ui.text_edit_singleline(&mut goal.0);
+        }
+
+        ui.separator();
         let mut scripted = world.get::<&Script>(entity).is_ok();
         if ui.checkbox(&mut scripted, "Lua script").changed() {
             if scripted {
@@ -464,6 +513,7 @@ fn row(ui: &mut egui::Ui, label: &str, value: &mut f32, speed: f32) {
 
 impl Game for Editor {
     fn start(&mut self, assets: &mut Assets) {
+        self.file = "scene.json".to_owned();
         self.white = Some(assets.create_texture(1, 1, &[255; 4]));
         self.scan_assets();
         for _ in 0..3 {
@@ -491,7 +541,12 @@ impl Game for Editor {
         let demo = || beside_exe("demo.json").filter(|path| path.is_file());
         if let Some(path) = std::env::args_os().nth(1).map(PathBuf::from).or_else(demo) {
             match Scene::load(&path) {
-                Ok(scene) => self.replace_scene(scene),
+                Ok(scene) => {
+                    self.replace_scene(scene);
+                    if let Some(name) = path.file_name() {
+                        self.file = name.to_string_lossy().into_owned();
+                    }
+                }
                 Err(error) => self.status = format!("Cannot open {}: {error}", path.display()),
             }
         }
@@ -519,6 +574,12 @@ impl Game for Editor {
             }
             if !errors.is_empty() {
                 self.status = errors.join("; ");
+            }
+            let goal = runtime.take_goal();
+            if let Some(next) = goal {
+                self.reach_goal(&next);
+            } else if input.just_pressed(KeyCode::KeyR) {
+                self.restart_level();
             }
         }
         if self.player {

@@ -23,7 +23,7 @@ pub use input::Input;
 pub use mesh::{MeshData, MeshImage, MeshPart, Vertex};
 pub use render3d::{Bounds, Camera3d, MeshId, Meshes, Scene3d};
 pub use runtime::{Runtime, SoundRequest};
-pub use scene::{Mesh3d, Transform3d, BodyKind, Name, RigidBody, Scene, Script, SpriteRender, Transform, Velocity};
+pub use scene::{Goal, Mesh3d, Transform3d, BodyKind, Name, RigidBody, Scene, Script, SpriteRender, Transform, Velocity};
 pub use hecs;
 pub use sprite::{Sprite, SpriteBatch};
 pub use winit::keyboard::KeyCode;
